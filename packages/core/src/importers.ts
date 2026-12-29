@@ -57,7 +57,7 @@ export async function importSpec(ws: Workspace, source: ImportSource, content: s
       await ws.setVariable(env, name, "secret", value || undefined);
     } catch {
       await ws.setVariable(env, name, "secret");
-      ctx.notes.push(`Secret "${name}" was declared in "${env}" but its value was not saved — enter it in the Environments panel.`);
+      ctx.notes.push(`Secret "${name}" was declared in "${env}" but its value was not saved - enter it in the Environments panel.`);
     }
   }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Apilot CLI — for CI and scripts. Same Workspace as the editor panel and
+ * Apilot CLI - for CI and scripts. Same Workspace as the editor panel and
  * the MCP server; secrets come from APILOT_SECRET_<name> environment variables.
  *
  * A folder can hold several Apilot projects. Every command accepts
@@ -36,7 +36,7 @@ const icon = (level: string) => (level === "breaking" ? "✗" : level === "warni
 function printDiff(diff: DiffResult): void {
   const { breaking, warning, nonBreaking, info } = diff.summary;
   console.log(`  ${breaking} breaking, ${warning} warning, ${nonBreaking} non-breaking, ${info} info`);
-  for (const c of diff.changes) console.log(`  ${icon(c.level)} ${c.path} — ${c.description}`);
+  for (const c of diff.changes) console.log(`  ${icon(c.level)} ${c.path} - ${c.description}`);
 }
 
 /** The project a command applies to. */
@@ -137,7 +137,7 @@ program
       for (const x of r.results) {
         const mark = x.error || !x.passed ? "✗" : x.breaking ? "⚠" : "✓";
         const label = projects.length > 1 ? `${x.endpointId} [${project.id}]` : x.endpointId;
-        console.log(`  ${mark} ${label.padEnd(40)} ${x.error ?? `${x.status} (${x.timeMs} ms)${x.breaking ? " — breaking changes" : ""}`}`);
+        console.log(`  ${mark} ${label.padEnd(40)} ${x.error ?? `${x.status} (${x.timeMs} ms)${x.breaking ? " - breaking changes" : ""}`}`);
       }
       passed += r.passed;
       failed += r.failed;
@@ -196,7 +196,7 @@ program
     const r = writeGenerated(ws.root, generate(ws, endpointId, opts.lang, { outDir: opts.out, flavor: opts.flavor }));
     for (const f of r.written) console.log(`✓ wrote ${f}`);
     for (const f of r.unchanged) console.log(`· unchanged ${f}`);
-    for (const f of r.skipped) console.log(`⚠ skipped ${f} (hand-written file — no Apilot header)`);
+    for (const f of r.skipped) console.log(`⚠ skipped ${f} (hand-written file - no Apilot header)`);
   }));
 
 program
@@ -231,7 +231,7 @@ program
       for (const x of r.results) {
         const mark = x.error || !x.passed ? "✗" : x.breaking ? "⚠" : "✓";
         console.log(`  ${mark} ${x.endpointId} ${x.error ?? x.status}`);
-        rows.push(`| ${mark} | \`${x.endpointId}\` | ${project.id} | ${x.error ? `error: ${x.error.replace(/\|/g, "\\|")}` : x.status} | ${x.summary ? `${x.summary.breaking} breaking, ${x.summary.warning} warning` : "—"} |`);
+        rows.push(`| ${mark} | \`${x.endpointId}\` | ${project.id} | ${x.error ? `error: ${x.error.replace(/\|/g, "\\|")}` : x.status} | ${x.summary ? `${x.summary.breaking} breaking, ${x.summary.warning} warning` : "-"} |`);
         if (x.breaking) printDiff(hub.workspace(project.id).diff(x.endpointId));
       }
       passed += r.passed;
@@ -239,9 +239,9 @@ program
       breaking += r.breaking;
     }
     const ok = failed === 0 && breaking === 0;
-    const md = `## Apilot check — ${ok ? "✅ passed" : "❌ failed"}\n\n${passed} passed · ${failed} failed · ${breaking} breaking\n\n| | Endpoint | Project | Status | Changes vs baseline |\n|---|---|---|---|---|\n${rows.join("\n")}\n`;
+    const md = `## Apilot check - ${ok ? "✅ passed" : "❌ failed"}\n\n${passed} passed · ${failed} failed · ${breaking} breaking\n\n| | Endpoint | Project | Status | Changes vs baseline |\n|---|---|---|---|---|\n${rows.join("\n")}\n`;
     if (opts.markdown) (existsSync(opts.markdown) ? appendFileSync : writeFileSync)(opts.markdown, md);
-    console.log(ok ? "\n✅ All checks passed." : "\n❌ Checks failed — errors or breaking changes detected.");
+    console.log(ok ? "\n✅ All checks passed." : "\n❌ Checks failed - errors or breaking changes detected.");
     if (!ok) process.exitCode = 1;
   }));
 

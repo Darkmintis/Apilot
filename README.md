@@ -12,7 +12,7 @@ It is not a Postman replacement. It exists to keep your API contract, its histor
 - **Every project in the workspace.** Each `.apilot/apilot.yaml`, nested or not, becomes its own sidebar group.
 - **History and versions.** Every save lands in `.apilot/history/`; any response can become the baseline, and request versions can be diffed and restored.
 - **Breaking-change detection.** Removed fields, type changes, new nullability, and dropped enum values are breaking. Added fields are safe.
-- **Codegen.** Dart, TypeScript, Kotlin, Swift. Identical shapes share a class, repeated strings become enums, ISO dates stay dates — and hand-written files are never overwritten.
+- **Codegen.** Dart, TypeScript, Kotlin, Swift. Identical shapes share a class, repeated strings become enums, ISO dates stay dates - and hand-written files are never overwritten.
 - **Chaining, defaults, imports.** Chain values with `after: [{ set: {...} }]`, share headers/auth and run order from `_folder.yaml`, and import from cURL, Postman v2, or OpenAPI.
 - **AI with no setup.** Adds an Apilot skill in `.agents/skills/` (and `.claude/skills/` for Claude Code projects) and registers its 24-tool MCP server. Delete the skill and it stays deleted.
 - **CI.** `apilot check` fails the build on errors or breaking changes.
@@ -151,12 +151,12 @@ When the editor is open, the MCP server forwards calls to the extension over a l
   .local/              # machine-local state, gitignored
 ```
 
-Each project has its own `.apilot/` folder. A workspace can hold several of them — one per project — and the extension finds them all.
+Each project has its own `.apilot/` folder. A workspace can hold several of them - one per project - and the extension finds them all.
 
 ## Install the extension
 
 Apilot is not on the Marketplace yet, so install the newest build from the
-[Releases page](https://github.com/Darkmintis/Apilot/releases/latest) — or fetch it without
+[Releases page](https://github.com/Darkmintis/Apilot/releases/latest) - or fetch it without
 leaving the terminal (the file name carries the version, so don't hard-code it):
 
 ```bash
@@ -169,7 +169,7 @@ Without the GitHub CLI, grab the `.vsix` from the release page and pass the exac
 e.g. `code --install-extension apilot-0.3.0.vsix`.
 
 Once the Marketplace listing is live, `code --install-extension darkmintis.apilot` is the
-shorter path — and publishing to Open VSX would give Cursor the same one-liner.
+shorter path - and publishing to Open VSX would give Cursor the same one-liner.
 
 Commit the generated skill file and `.apilot/ai.json`. Every teammate's AI agent then knows how to
 install the extension and set itself up, even if only one developer uses Apilot. The skill goes in
@@ -188,7 +188,7 @@ pnpm publish:packages   # @apilot/core, skill, codegen, mcp, cli (dependency ord
 
 ## Development
 
-Requires **Node 24** (see `.nvmrc`) and pnpm 11 via corepack — run `corepack enable` once.
+Requires **Node 24** (see `.nvmrc`) and pnpm 11 via corepack - run `corepack enable` once.
 
 ```bash
 pnpm install
@@ -205,12 +205,12 @@ pnpm --filter apilot package                  # build the .vsix
 `pnpm --filter apilot test` downloads VS Code on first run. On a headless Linux machine use
 `xvfb-run -a pnpm --filter apilot test`.
 
-Personal notes, plans, and local install scripts live in **`.local/`** (gitignored — never published). Per-project Apilot runtime state is under **`.apilot/.local/`**.
+Personal notes, plans, and local install scripts live in **`.local/`** (gitignored - never published). Per-project Apilot runtime state is under **`.apilot/.local/`**.
 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports go through
-[SECURITY.md](SECURITY.md) — privately, never in a public issue.
+[SECURITY.md](SECURITY.md) - privately, never in a public issue.
 
 ## License
 

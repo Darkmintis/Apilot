@@ -386,7 +386,7 @@ function AuthEditor({ value, onChange }: { value?: EndpointAuth; onChange: (v: E
       {value?.type === "custom" && <KeyValues value={value.headers} onChange={(headers) => onChange({ type: "custom", headers: headers ?? {} })} keyLabel="Header" />}
       {type !== "none" && (
         <p className="muted small">
-          Reference secrets as <code>{"{{name}}"}</code> and enter their values under Environments. Values go to your OS keychain — never into files, git, or the AI.
+          Reference secrets as <code>{"{{name}}"}</code> and enter their values under Environments. Values go to your OS keychain - never into files, git, or the AI.
         </p>
       )}
     </div>

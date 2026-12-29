@@ -1,5 +1,5 @@
 /**
- * HTTP Runner — executes a resolved request and captures the result.
+ * HTTP Runner - executes a resolved request and captures the result.
  *
  * Runs in the extension host (so no CORS) and in Node for CI.
  * Secrets are resolved by the caller and passed in the context; the runner

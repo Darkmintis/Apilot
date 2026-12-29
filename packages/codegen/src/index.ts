@@ -1,5 +1,5 @@
 /**
- * Codegen — typed models + a thin API call from an endpoint's real responses.
+ * Codegen - typed models + a thin API call from an endpoint's real responses.
  *
  * One model walker turns the inferred schema into named classes and enums;
  * each language only renders them:
@@ -254,7 +254,7 @@ export function render(spec: EndpointSpec, language: Language, opts: RenderOptio
   const resource = segments.length > 1 ? segments[segments.length - 2]! : segments[0] ?? "";
   const itemHint = pascal(singular(resource)) || undefined;
   const { root, models, enums } = collectModels(spec.schema, rootName, itemHint === rootName ? undefined : itemHint);
-  const header = `// ${GENERATED_MARKER} — DO NOT EDIT BY HAND.\n// Source: ${spec.id} (${spec.method} ${spec.url})\n// Regenerate from the Apilot panel or with \`apilot codegen ${spec.id}\`.\n`;
+  const header = `// ${GENERATED_MARKER} - DO NOT EDIT BY HAND.\n// Source: ${spec.id} (${spec.method} ${spec.url})\n// Regenerate from the Apilot panel or with \`apilot codegen ${spec.id}\`.\n`;
   const ctx: Ctx = { spec, rootName, root, models, enums, route: splitUrl(spec.url), header };
 
   switch (language) {
@@ -386,7 +386,7 @@ function dartApi({ spec, rootName, root, route }: Ctx): string {
 
   final Dio _dio;
 
-  /// ${spec.name} — ${spec.method} ${displayPath(route)}
+  /// ${spec.name} - ${spec.method} ${displayPath(route)}
   Future<${returnType}> call({
 ${args.map((a) => `    ${a},`).join("\n")}
   }) async {
@@ -551,7 +551,7 @@ export interface ${rootName}Request {
   ${bodyOpt}init?: RequestInit;
 }
 
-/** ${spec.name} — ${spec.method} ${displayPath(route)} */
+/** ${spec.name} - ${spec.method} ${displayPath(route)} */
 export async function ${fn}(req: ${rootName}Request): Promise<${rootName}> {
   const url = new URL(${route.absolute ? `\`${path}\`` : `\`\${req.baseUrl.replace(/\\/$/, "")}${path}\``});
   for (const [k, v] of Object.entries(req.query ?? {})) url.searchParams.set(k, String(v));

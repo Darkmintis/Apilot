@@ -152,7 +152,7 @@ describe("ProjectHub", () => {
     makeProject(join(root, "services", "api"));
     const hub = new ProjectHub(discoverProjects([root]));
     hub.initProject("Web API", "services/api");
-    // It already had one — init is safe and keeps the existing files.
+    // It already had one - init is safe and keeps the existing files.
     expect(existsSync(join(root, "services", "api", ".apilot", "apilot.yaml"))).toBe(true);
   });
 

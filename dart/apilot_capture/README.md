@@ -1,6 +1,6 @@
 # apilot_capture
 
-> A Dio interceptor that automatically captures API traffic into Apilot's `.apilot/snapshots/` for diffing, schema inference, and contract testing — with **secrets automatically redacted**.
+> A Dio interceptor that automatically captures API traffic into Apilot's `.apilot/snapshots/` for diffing, schema inference, and contract testing - with **secrets automatically redacted**.
 
 ## Installation
 

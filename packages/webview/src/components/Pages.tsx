@@ -345,7 +345,7 @@ export function RunAllPage({ project, env, state, autorun, setView }: { project?
                   onKeyDown={(e) => e.key === "Enter" && setView({ kind: "endpoint", id: r.endpointId, project, tab: r.breaking ? "changes" : "response" })}
                 >
                   <td><span className={`method m-${r.method}`}>{r.method}</span> {r.name}</td>
-                  <td>{r.status ? <span className={`status s${String(r.status)[0]}`}>{r.status}</span> : "—"}</td>
+                  <td>{r.status ? <span className={`status s${String(r.status)[0]}`}>{r.status}</span> : "-"}</td>
                   <td className="muted">{r.timeMs != null ? `${r.timeMs} ms` : ""}</td>
                   <td>
                     {r.error ? <span className="bad-t">{r.error}</span> : r.breaking ? <span className="chip breaking">breaking change</span> : r.passed ? <span className="ok-t">passed</span> : <span className="bad-t">failed</span>}

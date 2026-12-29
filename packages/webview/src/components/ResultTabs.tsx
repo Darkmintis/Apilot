@@ -141,7 +141,7 @@ export function ChangesTab({ id, project, snapshots, version }: { id: string; pr
   const [to, setTo] = useState<string>();
   const { data, error, reload } = useLoad<Pair>(() => call("snapshotPair", { id, project, from, to }), [id, project, from, to, version]);
 
-  if (snapshots.length < 1) return <Empty>No responses yet. Send the request — the first successful response becomes the baseline, and later responses are compared to it.</Empty>;
+  if (snapshots.length < 1) return <Empty>No responses yet. Send the request - the first successful response becomes the baseline, and later responses are compared to it.</Empty>;
   if (error) return <Empty>{error}</Empty>;
   if (!data) return <Spinner label="Comparing…" />;
   const { diff } = data;
@@ -173,7 +173,7 @@ export function ChangesTab({ id, project, snapshots, version }: { id: string; pr
       {same ? (
         <div className="banner ok">This response is the baseline. Future runs are compared against it.</div>
       ) : diff.changes.length === 0 ? (
-        <div className="banner ok">No shape changes — the response structure matches{snapshots.find((s) => s.id === diff.fromId)?.baseline ? " the baseline" : ""}.</div>
+        <div className="banner ok">No shape changes - the response structure matches{snapshots.find((s) => s.id === diff.fromId)?.baseline ? " the baseline" : ""}.</div>
       ) : (
         <>
           <div className="chips">

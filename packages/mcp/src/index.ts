@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @apilot/mcp — MCP server exposing every Apilot action to AI assistants.
+ * @apilot/mcp - MCP server exposing every Apilot action to AI assistants.
  *
  * When the editor extension is running it writes `.apilot/.local/bridge.json`
  * (localhost port + per-session token). Tool calls are then forwarded to the
@@ -38,7 +38,7 @@ interface Bridge {
   token: string;
 }
 
-/** Find the editor's bridge file — it may live in a parent of this project. */
+/** Find the editor's bridge file - it may live in a parent of this project. */
 function findBridge(): Bridge | undefined {
   let dir = root;
   for (;;) {
@@ -46,7 +46,7 @@ function findBridge(): Bridge | undefined {
       const file = join(dir, ".apilot", ".local", "bridge.json");
       if (existsSync(file)) return JSON.parse(readFileSync(file, "utf-8")) as Bridge;
     } catch {
-      /* unreadable — keep looking */
+      /* unreadable - keep looking */
     }
     const parent = dirname(dir);
     if (parent === dir) return undefined;
@@ -65,7 +65,7 @@ async function viaBridge(name: string, args: Record<string, unknown>): Promise<{
       body: JSON.stringify({ name, args }),
     });
   } catch {
-    return { ok: false }; // editor closed — fall back to standalone
+    return { ok: false }; // editor closed - fall back to standalone
   }
   const payload = (await res.json()) as { result?: unknown; error?: string };
   if (!res.ok || payload.error) throw new Error(payload.error ?? `Editor bridge returned ${res.status}`);
@@ -91,4 +91,4 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 });
 
 await server.connect(new StdioServerTransport());
-console.error(`[apilot-mcp] ready — project root: ${root}`);
+console.error(`[apilot-mcp] ready - project root: ${root}`);

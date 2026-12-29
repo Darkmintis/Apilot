@@ -3,7 +3,7 @@
  *
  * A folder can hold more than one Apilot project: the folder itself, and any
  * nested folder that has an `.apilot/apilot.yaml`. Opening a monorepo root
- * should show every project inside it — not just the root one — so Apilot
+ * should show every project inside it - not just the root one - so Apilot
  * discovers them all and addresses each by its own id.
  *
  * `ProjectHub` is the shared action layer for that: one `Workspace` per
@@ -20,7 +20,7 @@ import { Workspace } from "./workspace.js";
 export interface ProjectEntry {
   /** Stable id: the path relative to the workspace folder ("." for the folder itself). */
   id: string;
-  /** Display name — the project name from apilot.yaml, else the folder name. */
+  /** Display name - the project name from apilot.yaml, else the folder name. */
   name: string;
   /** Absolute path of the project folder. */
   root: string;
@@ -99,7 +99,7 @@ export function discoverProjects(folders: string[], opts: DiscoverOptions = {}):
   const multi = roots.length > 1;
   const out: ProjectEntry[] = [];
   const usedIds = new Set<string>();
-  /** A folder can be reached from more than one workspace folder — list it once. */
+  /** A folder can be reached from more than one workspace folder - list it once. */
   const seenRoots = new Set<string>();
 
   for (const folder of roots) {
@@ -111,7 +111,7 @@ export function discoverProjects(folders: string[], opts: DiscoverOptions = {}):
 
       const rel = dir === folder ? "" : relative(folder, dir).split(sep).join("/");
       // Only the workspace folder itself and folders that really hold a
-      // project are listed — the folders in between are just paths to them.
+      // project are listed - the folders in between are just paths to them.
       if ((dir === folder || existsSync(join(dir, ".apilot", "apilot.yaml"))) && !seenRoots.has(dir)) {
         seenRoots.add(dir);
         out.push(makeEntry(folder, dir, rel, multi, usedIds));
@@ -119,7 +119,7 @@ export function discoverProjects(folders: string[], opts: DiscoverOptions = {}):
 
       let entries: Dirent[];
       try {
-        // withFileTypes avoids a stat() per entry — this runs on every refresh.
+        // withFileTypes avoids a stat() per entry - this runs on every refresh.
         entries = readdirSync(dir, { withFileTypes: true });
       } catch {
         return;
@@ -188,7 +188,7 @@ function projectName(dir: string): string | undefined {
 // ---------------------------------------------------------------------------
 
 export interface ProjectHubOptions {
-  /** Build the workspace for a project — the editor injects a per-project keychain provider. */
+  /** Build the workspace for a project - the editor injects a per-project keychain provider. */
   makeWorkspace?: (root: string) => Workspace;
   /** Request timeout in ms. */
   timeout?: number;
@@ -284,7 +284,7 @@ export class ProjectHub implements ToolContext {
 
   /**
    * The workspace of a project, creating `.apilot/` there when the folder has
-   * no project yet — so adding an endpoint to a fresh folder just works.
+   * no project yet - so adding an endpoint to a fresh folder just works.
    */
   ensureProject(projectId?: string): Workspace {
     const project = this.project(projectId);

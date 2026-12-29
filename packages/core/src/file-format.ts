@@ -204,7 +204,7 @@ export class Registry {
     try {
       order = (parseYaml(this.files.read(`${path}/_folder.yaml`) ?? "") as { order?: string[] } | null)?.order ?? [];
     } catch {
-      /* invalid folder file — ignore ordering */
+      /* invalid folder file - ignore ordering */
     }
     const rank = (f: string) => {
       const i = order.indexOf(f.replace(/\.(yaml|yml)$/, ""));

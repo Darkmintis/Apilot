@@ -7,7 +7,7 @@ import { callTool, TOOLS } from "./tools";
 import { ProjectHub, discoverProjects, schemaToJsonSchema } from "@apilot/core";
 import type { Workspace } from "@apilot/core";
 
-/** Minimal mock Workspace — each method is a vi.fn() so tests can assert calls
+/** Minimal mock Workspace - each method is a vi.fn() so tests can assert calls
  * and override return values. The `exists` guard is true by default.
  */
 function makeMockWs(overrides: Partial<Record<keyof Workspace, any>> = {}): Workspace {
@@ -143,7 +143,7 @@ describe("MCP tools", () => {
   });
 });
 
-describe("callTool — read tools", () => {
+describe("callTool - read tools", () => {
   it("list_endpoints returns project, envs, collections, and endpoints with snapshot counts", async () => {
     const ws = makeMockWs();
     const result = await callTool(ws, "list_endpoints", {}) as any;
@@ -177,7 +177,7 @@ describe("callTool — read tools", () => {
     const ws = makeMockWs({ store: { latest: vi.fn(() => undefined), list: vi.fn(() => []), load: vi.fn() } as any });
     const result = await callTool(ws, "get_endpoint", { endpointId: "orders.list" }) as any;
     expect(result.latestResponse).toBeNull();
-    expect(result.hint).toBe("No response saved yet — call run_endpoint.");
+    expect(result.hint).toBe("No response saved yet - call run_endpoint.");
   });
 
   it("get_endpoint throws for missing endpoint", () => {
@@ -246,7 +246,7 @@ describe("callTool — read tools", () => {
   });
 });
 
-describe("callTool — write tools", () => {
+describe("callTool - write tools", () => {
   it("add_endpoint creates an endpoint", async () => {
     const ws = makeMockWs();
     const result = await callTool(ws, "add_endpoint", {
@@ -284,7 +284,7 @@ describe("callTool — write tools", () => {
   });
 });
 
-describe("callTool — running", () => {
+describe("callTool - running", () => {
   it("run_endpoint returns redacted snapshot + diff + captured", async () => {
     const ws = makeMockWs();
     const result = await callTool(ws, "run_endpoint", { endpointId: "orders.list", env: "dev" }) as any;
@@ -319,7 +319,7 @@ describe("callTool — running", () => {
   });
 });
 
-describe("callTool — baselines & diffs", () => {
+describe("callTool - baselines & diffs", () => {
   it("set_baseline accepts the latest snapshot", async () => {
     const ws = makeMockWs();
     const result = await callTool(ws, "set_baseline", { endpointId: "orders.list" }) as any;
@@ -363,7 +363,7 @@ describe("callTool — baselines & diffs", () => {
   });
 });
 
-describe("callTool — variable/environment management", () => {
+describe("callTool - variable/environment management", () => {
   it("list_variables returns text values and secret hasValue only", async () => {
     const ws = makeMockWs();
     const result = await callTool(ws, "list_variables", { env: "dev" }) as any;
@@ -408,7 +408,7 @@ describe("callTool — variable/environment management", () => {
   });
 });
 
-describe("callTool — codegen & import", () => {
+describe("callTool - codegen & import", () => {
   it("generate_code with write:false returns file list without writing", async () => {
     const ws = makeMockWs();
     const result = await callTool(ws, "generate_code", {
@@ -474,7 +474,7 @@ describe("callTool — codegen & import", () => {
 // Several projects in one workspace
 // ---------------------------------------------------------------------------
 
-describe("callTool — multiple projects", () => {
+describe("callTool - multiple projects", () => {
   const temps: string[] = [];
 
   /** A workspace root with two nested Apilot projects. */

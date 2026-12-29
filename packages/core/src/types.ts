@@ -1,6 +1,6 @@
 /**
  * Public type surface for @apilot/core.
- * Core has zero editor dependencies — it only talks files and HTTP.
+ * Core has zero editor dependencies - it only talks files and HTTP.
  */
 
 // ---------------------------------------------------------------------------

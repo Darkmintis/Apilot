@@ -138,7 +138,7 @@ class ApilotCaptureInterceptor extends Interceptor {
     try {
       _saveSnapshot(response);
     } catch (e, st) {
-      // Silently fail — don't break the app's request flow
+      // Silently fail - don't break the app's request flow
       stderr.writeln('[apilot_capture] Failed to save snapshot: $e');
     }
     super.onResponse(response, handler);

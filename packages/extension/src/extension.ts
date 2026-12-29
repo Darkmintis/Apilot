@@ -1,11 +1,11 @@
 /**
- * Apilot — VS Code / Cursor extension.
+ * Apilot - VS Code / Cursor extension.
  *
  * GUI-first: the Apilot panel is the main surface. Everything it does goes
  * through the same Workspace + tool table the AI uses, so the AI can do
  * whatever the user can (except see or enter secret values).
  *
- * A workspace can hold several Apilot projects — the folder itself, and any
+ * A workspace can hold several Apilot projects - the folder itself, and any
  * nested folder with an `.apilot/apilot.yaml`. All of them are discovered and
  * shown, each addressed by its own project id.
  *
@@ -85,7 +85,7 @@ class KeychainSecrets implements SecretProvider {
   async prompt(env: string, names: string[]) {
     for (const name of names) {
       const value = await vscode.window.showInputBox({
-        title: `Apilot — secret for "${env}"`,
+        title: `Apilot - secret for "${env}"`,
         prompt: `Enter ${name}. It is stored in your OS keychain, never in files.`,
         password: true,
         ignoreFocusOut: true,
@@ -191,7 +191,7 @@ class ApilotExtension implements vscode.Disposable {
   /**
    * Re-scan the workspace folders for Apilot projects.
    *
-   * The file watcher below is the fast path, but it is not guaranteed —
+   * The file watcher below is the fast path, but it is not guaranteed -
    * on CI it can fall back to polling, or silently stop if the OS runs out
    * of watch handles. Every surface that reads the project list therefore
    * re-scans on demand, throttled so a burst of changes costs one walk.
@@ -231,7 +231,7 @@ class ApilotExtension implements vscode.Disposable {
       try {
         return this.hub.project(stored);
       } catch {
-        /* the folder went away — fall back */
+        /* the folder went away - fall back */
       }
     }
     return this.hub.defaultProject();
@@ -293,7 +293,7 @@ class ApilotExtension implements vscode.Disposable {
       ? this.hub.project(projectId)
       : this.hub.projects.find((p) => !p.hasApilot) ?? this.hub.defaultProject();
     const name = await vscode.window.showInputBox({
-      title: "Apilot — new project",
+      title: "Apilot - new project",
       prompt: `Initialize Apilot in "${project.root}"`,
       value: path.basename(project.root),
     });
@@ -318,7 +318,7 @@ class ApilotExtension implements vscode.Disposable {
     if (manual) this.ctx.workspaceState.update("apilot.aiRemoved", undefined);
     if (manual || (written.length && !this.ctx.workspaceState.get("apilot.aiNotified"))) {
       this.ctx.workspaceState.update("apilot.aiNotified", true);
-      const mcp = how === "none" ? "MCP needs VS Code 1.101+ or Cursor — skills still work." : `MCP server registered with ${how}.`;
+      const mcp = how === "none" ? "MCP needs VS Code 1.101+ or Cursor - skills still work." : `MCP server registered with ${how}.`;
       const added = written.length ? `: added ${written.join(", ")}. Delete it and it stays deleted.` : ".";
       vscode.window.showInformationMessage(`Apilot set up your AI assistant${added} ${mcp}`, "Open Apilot", "Undo").then((pick) => {
         if (pick === "Open Apilot") this.openPanel();
@@ -736,7 +736,7 @@ class ApilotExtension implements vscode.Disposable {
       try {
         ws.recordRevision(ep.id);
       } catch (err) {
-        vscode.window.showErrorMessage(`Apilot: ${rel} is not a valid endpoint — ${err instanceof Error ? err.message : String(err)}`);
+        vscode.window.showErrorMessage(`Apilot: ${rel} is not a valid endpoint - ${err instanceof Error ? err.message : String(err)}`);
       }
     }
   }

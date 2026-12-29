@@ -2,7 +2,7 @@
  * Variable resolution.
  *
  * Replaces {{varName}} placeholders in URLs, headers, body, and auth fields.
- * Secret variables are resolved via a callback — the core never stores
+ * Secret variables are resolved via a callback - the core never stores
  * secret *values* in plain text beyond the live run, and never writes them.
  */
 

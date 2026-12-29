@@ -142,7 +142,7 @@ describe("Workspace end-to-end", () => {
     ws.saveEndpoint({ collection: "orders", name: "Get", method: "GET", url: "{{baseUrl}}/orders" });
     // Modify to v2
     ws.saveEndpoint({ id: "orders.get", name: "Get order", method: "GET", url: "{{baseUrl}}/orders/{{id}}" });
-    // Restore v1 — creates a new revision (v3) with v1's definition
+    // Restore v1 - creates a new revision (v3) with v1's definition
     const result = ws.restoreRevision("orders.get", 1);
     const revs = ws.revisions("orders.get");
     expect(revs.map((r) => r.revision)).toEqual([3, 2, 1]);

@@ -38,7 +38,7 @@ const endpointFields = {
   method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] },
   url: s("URL; use {{variables}}, e.g. '{{baseUrl}}/orders/{{orderId}}'."),
   query: { type: "object", additionalProperties: { type: "string" }, description: "Query parameters." },
-  headers: { type: "object", additionalProperties: { type: "string" }, description: "Request headers. Never put secret values here — use {{secretVar}}." },
+  headers: { type: "object", additionalProperties: { type: "string" }, description: "Request headers. Never put secret values here - use {{secretVar}}." },
   body: { description: "Request body: a JSON object/array (sent as JSON) or a raw string." },
   auth: {
     type: "object",
@@ -164,7 +164,7 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
         definition,
         revision: workspace.revisions(eid)[0]?.revision,
         latestResponse: latest ? { snapshotId: latest.id, timestamp: latest.timestamp, status: latest.status, headers: latest.headers, body: clip(latest.body) } : null,
-        hint: latest ? undefined : "No response saved yet — call run_endpoint.",
+        hint: latest ? undefined : "No response saved yet - call run_endpoint.",
       };
     }
     case "add_endpoint": {

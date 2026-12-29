@@ -45,7 +45,7 @@ export class MockController implements vscode.Disposable {
     this.log.appendLine(`  Android emulator:  http://10.0.2.2:${port}`);
     this.log.appendLine("Set your app's base URL to one of these. Responses come from each endpoint's mock: block, else its baseline.");
     this.bar.text = `$(radio-tower) Mock :${port}`;
-    this.bar.tooltip = "Apilot mock server running — click to stop";
+    this.bar.tooltip = "Apilot mock server running - click to stop";
     this.bar.show();
     const pick = await vscode.window.showInformationMessage(
       `Apilot mock server running on port ${port}.${urls[0] ? ` Phones on your network: ${urls[0]}` : ""}`,

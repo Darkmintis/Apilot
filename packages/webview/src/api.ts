@@ -72,7 +72,7 @@ export interface AppState {
   projects?: ProjectInfo[];
   env?: string;
   environments?: string[];
-  /** Environment per project — each project has its own environments. */
+  /** Environment per project - each project has its own environments. */
   projectEnvs?: Record<string, { env?: string; environments: string[] }>;
   collections?: CollectionEntry[];
   endpoints?: (EndpointEntry & { health: Health; project: string })[];

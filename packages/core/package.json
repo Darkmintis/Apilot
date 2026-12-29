@@ -1,7 +1,7 @@
 {
   "name": "@apilot/core",
   "version": "0.3.0",
-  "description": "Core logic for Apilot — registry, runner, variables, snapshots, differ, schema. Zero editor dependencies.",
+  "description": "Core logic for Apilot - registry, runner, variables, snapshots, differ, schema. Zero editor dependencies.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

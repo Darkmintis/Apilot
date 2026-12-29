@@ -6,7 +6,7 @@ large change beats a large pull request that has to be reworked.
 ## Before you start
 
 - **Bugs**: open an issue using the bug template. Include the editor (VS Code or Cursor), its
-  version, the Apilot version, and which **profile** you use — profile mismatches look exactly
+  version, the Apilot version, and which **profile** you use - profile mismatches look exactly
   like "the extension is not installed".
 - **Features**: open an issue first. Apilot is deliberately not a Postman replacement; changes
   that push it toward one will be declined.
@@ -45,7 +45,7 @@ pnpm --filter apilot test        # integration suite in a real VS Code window
 
 The integration suite downloads VS Code on first run and needs a display; on a headless Linux
 machine use `xvfb-run -a pnpm --filter apilot test`. It never waits on the OS file watcher, so
-do not add assertions that do — re-scan through `apilot.refresh` instead.
+do not add assertions that do - re-scan through `apilot.refresh` instead.
 
 ## Layout
 

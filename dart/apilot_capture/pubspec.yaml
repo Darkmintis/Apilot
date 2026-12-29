@@ -1,6 +1,6 @@
 name: apilot_capture
 description: >
-  A Dio interceptor plugin for Apilot — captures API traffic into
+  A Dio interceptor plugin for Apilot - captures API traffic into
   .apilot/snapshots/ with automatic secret redaction.
 version: 0.1.0
 homepage: https://github.com/Darkmintis/Apilot

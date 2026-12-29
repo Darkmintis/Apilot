@@ -1,5 +1,5 @@
 /**
- * Workspace — every action a user (or their AI) can take on an Apilot
+ * Workspace - every action a user (or their AI) can take on an Apilot
  * project. The extension GUI, the MCP server, and the CLI all call this, so
  * the three surfaces can never drift apart.
  *
@@ -69,7 +69,7 @@ export interface EndpointInput extends EndpointFile {
 export interface VariableInfo {
   name: string;
   type: "text" | "secret";
-  /** text values only — secret values are never returned */
+  /** text values only - secret values are never returned */
   value?: string;
   /** secrets only: whether a value is available right now */
   hasValue?: boolean;
@@ -95,7 +95,7 @@ export interface RunAllItem {
   breaking: boolean;
   summary?: DiffResult["summary"];
   error?: string;
-  /** not run (e.g. a needed secret has no value) — never counted as a failure */
+  /** not run (e.g. a needed secret has no value) - never counted as a failure */
   skipped?: boolean;
 }
 
@@ -123,7 +123,7 @@ export class Workspace {
   private readonly secrets: SecretProvider;
   private readonly runner: RequestRunner;
   private readonly differ = new Differ();
-  /** values captured by `after` steps, per environment — memory only, never written */
+  /** values captured by `after` steps, per environment - memory only, never written */
   private readonly captured = new Map<string, Record<string, string>>();
 
   constructor(readonly root: string, opts: WorkspaceOptions = {}) {
@@ -327,7 +327,7 @@ export class Workspace {
 
   /**
    * Run only the endpoints that are safe to call unattended: GET/HEAD requests
-   * (or any request with `watch: true`; `watch: false` opts out). Never prompts —
+   * (or any request with `watch: true`; `watch: false` opts out). Never prompts -
    * an endpoint whose secrets have no value yet is skipped.
    */
   async runWatched(envName?: string): Promise<RunAllResult> {
@@ -431,7 +431,7 @@ export class Workspace {
   }
 
   // -------------------------------------------------------------------------
-  // Revisions — small version history of the request definition
+  // Revisions - small version history of the request definition
   // -------------------------------------------------------------------------
 
   revisions(id: string): Revision[] {
@@ -669,7 +669,7 @@ function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Canonical key order and no empty sections — keeps YAML diffs clean. */
+/** Canonical key order and no empty sections - keeps YAML diffs clean. */
 function normalizeEndpoint(def: EndpointFile): EndpointFile {
   const out: Record<string, unknown> = { name: def.name, method: def.method?.toUpperCase(), url: def.url };
   if (def.auth) out.auth = def.auth;
