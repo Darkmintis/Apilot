@@ -21,7 +21,7 @@ It is not a Postman replacement. It exists to keep your API contract, its histor
 
 Apilot discovers every `.apilot/apilot.yaml` under the folders you open (4 levels deep, skipping `node_modules`, `build`, `dist`, and other noise folders). Each project keeps its own endpoints, environments, snapshots, and history.
 
-- The **sidebar** shows one group per project. A folder with no Apilot yet is listed with an *init* action.
+- The **sidebar** shows one open group per project. A folder with no Apilot yet is listed last with a *set up* action.
 - The **panel** keeps track of which project you are in, along with that project's environments and secrets.
 - The **AI** gets the whole picture: `list_endpoints` returns each project with its id, and every endpoint tool takes an optional `project`:
 
@@ -61,7 +61,7 @@ Turn on `apilot.watch.onOpen` (Apilot offers it once) and each project is checke
 
 ## Mock server
 
-Run **Apilot: Start Mock Server** and your endpoints answer over HTTP on your machine's network address, so a phone or emulator can call them like a real backend, before the backend exists or while it is down. Point your app's base URL at the address shown (an Android emulator uses `10.0.2.2`).
+Click the mock server icon in either sidebar (or run **Apilot: Start Mock Server**) and your endpoints answer over HTTP on your machine's network address, so a phone or emulator can call them like a real backend, before the backend exists or while it is down. The panel's Overview lists the addresses with copy buttons; point your app's base URL at one of them (an Android emulator uses `10.0.2.2`).
 
 Each endpoint answers with its `mock:` block, else its baseline response:
 
@@ -81,6 +81,8 @@ The server is reachable by every device on your network while it runs; set `apil
 ## Secrets
 
 Secret values never touch files, git, or the AI.
+
+In the editor, paste a token, password or key straight into the **Auth** tab. It goes to your OS keychain and the file only holds `{{authToken}}`. If a key is typed into a header, parameter or JSON body field, Apilot offers to move it to the keychain.
 
 | Where | Secret values come from |
 |---|---|
@@ -115,6 +117,7 @@ apilot history orders.list        # request versions
 apilot codegen orders.list --lang dart
 apilot import openapi spec.yaml
 apilot check --env dev --markdown "$GITHUB_STEP_SUMMARY"
+apilot check --var baseUrl=https://pr-42.example.com   # test a preview deployment
 apilot setup-ai                   # add or restore the AI skill
 ```
 
