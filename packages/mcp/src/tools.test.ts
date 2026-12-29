@@ -26,6 +26,7 @@ function makeMockWs(overrides: Partial<Record<keyof Workspace, any>> = {}): Work
       { id: "snap-1", endpointId: "orders.list", timestamp: "2026-01-01T12:00:00.000Z", status: 200, size: 100, timeMs: 42, passed: true, revision: 1, baseline: true },
     ]),
     load: vi.fn(() => undefined),
+    count: vi.fn(() => 1),
   } as any;
 
   const ws: Record<string, any> = {
@@ -104,7 +105,7 @@ function makeMockWs(overrides: Partial<Record<keyof Workspace, any>> = {}): Work
     ])),
     setVariable: vi.fn(() => Promise.resolve()),
     deleteVariable: vi.fn(() => Promise.resolve()),
-    createEnvironment: vi.fn(),
+    createEnvironment: vi.fn((name: string) => name),
     init: vi.fn(),
     ...overrides,
   };

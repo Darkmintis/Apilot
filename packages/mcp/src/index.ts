@@ -18,7 +18,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
-import { ProjectHub } from "@apilot/core";
+import { ProjectHub, discoverProjects } from "@apilot/core";
 import { TOOLS, callTool } from "./tools.js";
 
 function findRoot(): string {
@@ -36,6 +36,18 @@ const hub = ProjectHub.forRoot(root);
 interface Bridge {
   port: number;
   token: string;
+  pid?: number;
+}
+
+/** A crashed editor leaves its bridge file behind. */
+function alive(pid: number | undefined): boolean {
+  if (!pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
 }
 
 /** Find the editor's bridge file - it may live in a parent of this project. */
@@ -56,7 +68,7 @@ function findBridge(): Bridge | undefined {
 
 async function viaBridge(name: string, args: Record<string, unknown>): Promise<{ ok: true; result: unknown } | { ok: false }> {
   const bridge = findBridge();
-  if (!bridge) return { ok: false };
+  if (!bridge || !alive(bridge.pid)) return { ok: false };
   let res: Response;
   try {
     res = await fetch(`http://127.0.0.1:${bridge.port}/call`, {
@@ -67,8 +79,11 @@ async function viaBridge(name: string, args: Record<string, unknown>): Promise<{
   } catch {
     return { ok: false }; // editor closed - fall back to standalone
   }
-  const payload = (await res.json()) as { result?: unknown; error?: string };
-  if (!res.ok || payload.error) throw new Error(payload.error ?? `Editor bridge returned ${res.status}`);
+  // The bridge answers 200 with JSON, errors included. Anything else is another
+  // program on a reused port, or an outdated token: run here instead.
+  const payload = res.ok ? ((await res.json().catch(() => undefined)) as { result?: unknown; error?: string } | undefined) : undefined;
+  if (!payload) return { ok: false };
+  if (payload.error) throw new Error(payload.error);
   return { ok: true, result: payload.result };
 }
 
@@ -82,6 +97,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const name = request.params.name;
   const args = (request.params.arguments ?? {}) as Record<string, unknown>;
   try {
+    hub.setProjects(discoverProjects([root])); // projects come and go while the server runs
     const bridged = await viaBridge(name, args);
     const result = bridged.ok ? bridged.result : await callTool(hub, name, args);
     return { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] };
