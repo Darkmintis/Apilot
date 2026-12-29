@@ -108,6 +108,17 @@ export interface EndpointFile {
   after?: AfterStep[];
   /** run unattended by the daily check: default true for GET/HEAD, false otherwise */
   watch?: boolean;
+  /** what the mock server answers with; defaults to the baseline response */
+  mock?: MockResponse;
+}
+
+export interface MockResponse {
+  status?: number;
+  headers?: Record<string, string>;
+  /** raw string, or an object/array sent as JSON */
+  body?: unknown;
+  /** artificial latency in ms */
+  delay?: number;
 }
 
 export interface AfterStep {

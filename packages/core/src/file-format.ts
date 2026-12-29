@@ -100,6 +100,7 @@ export function parseEndpointFile(
     expect: doc.expect as EndpointFile["expect"] | undefined,
     after: doc.after as EndpointFile["after"] | undefined,
     watch: typeof doc.watch === "boolean" ? doc.watch : undefined,
+    mock: doc.mock as EndpointFile["mock"] | undefined,
   };
 }
 

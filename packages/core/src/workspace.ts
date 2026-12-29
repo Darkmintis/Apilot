@@ -677,6 +677,7 @@ function normalizeEndpoint(def: EndpointFile): EndpointFile {
   if (def.expect && Object.keys(def.expect).length) out.expect = def.expect;
   if (def.after?.length) out.after = def.after;
   if (typeof def.watch === "boolean") out.watch = def.watch;
+  if (def.mock) out.mock = def.mock;
   return out as unknown as EndpointFile;
 }
 
