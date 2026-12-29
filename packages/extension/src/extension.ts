@@ -27,6 +27,7 @@ import {
   discoverProjects,
   type DiffResult,
   type ProjectEntry,
+  type ProjectRegistry,
   type RunOutcome,
   type SecretProvider,
 } from "@apilot/core";
@@ -104,6 +105,9 @@ class ApilotExtension implements vscode.Disposable {
   /** Every Apilot project found inside the workspace folders. */
   readonly hub: ProjectHub;
   private panel: vscode.WebviewPanel | undefined;
+  /** True once the panel's page is listening for messages. */
+  private panelReady = false;
+  private pendingFocus: Record<string, unknown> | undefined;
   private bridge: http.Server | undefined;
   private mcpRegistration: vscode.Disposable | undefined;
   private readonly tree = new EndpointTree(this);
@@ -119,7 +123,7 @@ class ApilotExtension implements vscode.Disposable {
       makeWorkspace: (root) =>
         new Workspace(root, { secrets: new KeychainSecrets(ctx.secrets, root), timeout: this.config<number>("timeout") }),
     });
-    this.mock = new MockController(this.hub);
+    this.mock = new MockController(this.hub, () => this.scheduleRefresh());
     this.rediscover();
     this.watchProjects();
 
@@ -139,7 +143,10 @@ class ApilotExtension implements vscode.Disposable {
       cmd("apilot.mock.stop", () => this.mock.stop()),
       cmd("apilot.open", (arg?: string | EndpointItem) => {
         if (arg && typeof arg === "object") return this.openPanel({ endpointId: arg.endpointId, project: arg.project.id });
-        if (typeof arg === "string") return this.openPanel({ endpointId: arg });
+        if (typeof arg === "string") {
+          const { project, endpointId } = this.hub.resolveEndpoint(arg);
+          return this.openPanel({ endpointId, project: project.id });
+        }
         return this.openPanel();
       }),
       cmd("apilot.init", (projectId?: string) => this.init(projectId)),
@@ -265,9 +272,16 @@ class ApilotExtension implements vscode.Disposable {
     if (!this.hasProject || !this.bridgeRoot) return;
     ensureLocalIgnored(this.bridgeRoot);
     for (const p of this.hub.projects) if (p.hasApilot) ensureLocalIgnored(p.root);
+    // A problem with one of these (read-only folder, …) must not stop the extension.
     this.startBridge().catch((err) => console.error("[apilot] bridge failed", err));
     onOpen(this.watchHost()).catch((err) => console.error("[apilot] daily check failed", err));
-    if (this.config<boolean>("ai.autoSetup") !== false && !this.ctx.workspaceState.get("apilot.aiRemoved")) this.setupAi(false);
+    if (this.config<boolean>("ai.autoSetup") !== false && !this.ctx.workspaceState.get("apilot.aiRemoved")) {
+      try {
+        this.setupAi(false);
+      } catch (err) {
+        console.error("[apilot] AI setup failed", err);
+      }
+    }
   }
 
   private watchHost(): WatchHost {
@@ -411,36 +425,39 @@ class ApilotExtension implements vscode.Disposable {
 
   /** Run a tool (from the AI via the bridge, or the panel) and keep the GUI in sync. */
   private async tool(name: string, args: Record<string, unknown>): Promise<unknown> {
-    if (name.startsWith("run_") && !args.env) {
-      const projectId = args.project as string | undefined;
-      const project = projectId ? this.hub.project(projectId) : this.hub.defaultProject();
-      const env = this.envFor(project.id);
-      if (env) args = { ...args, env };
-    }
-    const result = await callTool(this.hub, name, args);
+    // Without an `env`, each project runs in the environment selected for it.
+    const result = await callTool(this.hub, name, args, { envFor: (id) => this.envFor(id) });
     if (name === "run_endpoint") {
-      const r = result as { endpointId: string; diffAgainstBaseline?: { breaking: boolean; summary: DiffResult["summary"] } };
-      if (r.diffAgainstBaseline?.breaking) this.alertBreaking(r.endpointId, r.diffAgainstBaseline.summary.breaking);
+      const r = result as { endpointId: string; project: string; snapshotId: string; diffAgainstBaseline?: { breaking: boolean; summary: DiffResult["summary"] } };
+      if (r.diffAgainstBaseline?.breaking) this.alertBreaking({ project: r.project, endpointId: r.endpointId, snapshotId: r.snapshotId, count: r.diffAgainstBaseline.summary.breaking });
     }
     if (name === "run_collection") {
-      const r = result as { breaking: number; results: { endpointId: string; breaking: boolean; summary?: DiffResult["summary"] }[] };
+      const r = result as { breaking: number; results: { endpointId: string; project: string; breaking: boolean; summary?: DiffResult["summary"] }[] };
       const first = r.results.find((x) => x.breaking);
-      if (first) this.alertBreaking(first.endpointId, first.summary?.breaking ?? 0, r.breaking);
+      if (first) this.alertBreaking({ project: first.project, endpointId: first.endpointId, count: first.summary?.breaking ?? 0 }, r.breaking);
     }
     this.scheduleRefresh();
     return result;
   }
 
-  private alertBreaking(endpointId: string, count: number, endpoints = 1): void {
+  private alertBreaking(hit: { project: string; endpointId: string; count: number; snapshotId?: string }, endpoints = 1): void {
+    const { project, endpointId, count, snapshotId } = hit;
+    const name = this.hub.projects.filter((p) => p.hasApilot).length > 1 ? `${endpointId} (${project})` : endpointId;
     const msg = endpoints > 1
-      ? `Apilot: ${endpoints} endpoints have breaking response changes (first: ${endpointId}).`
-      : `Apilot: ${endpointId} has ${count} breaking change${count === 1 ? "" : "s"} vs its baseline.`;
-    vscode.window.showWarningMessage(msg, "Show Changes", "Accept as Baseline").then((pick) => {
-      if (pick === "Show Changes") this.openPanel({ endpointId, tab: "changes" });
-      if (pick === "Accept as Baseline") {
-        const { ws, endpointId: eid } = this.hub.resolveEndpoint(endpointId);
-        ws.setBaseline(eid);
-        this.scheduleRefresh();
+      ? `Apilot: ${endpoints} endpoints have breaking response changes (first: ${name}).`
+      : `Apilot: ${name} has ${count} breaking change${count === 1 ? "" : "s"} vs its baseline.`;
+    // One button cannot accept several endpoints, so it is only offered for one.
+    const actions = endpoints > 1 ? ["Show Changes"] : ["Show Changes", "Accept as Baseline"];
+    vscode.window.showWarningMessage(msg, ...actions).then((pick) => {
+      try {
+        if (pick === "Show Changes") this.openPanel({ endpointId, project, tab: "changes" });
+        if (pick === "Accept as Baseline") {
+          const found = this.hub.resolveEndpoint(endpointId, project);
+          found.ws.setBaseline(found.endpointId, snapshotId);
+          this.scheduleRefresh();
+        }
+      } catch (err) {
+        vscode.window.showErrorMessage(`Apilot: ${err instanceof Error ? err.message : String(err)}`);
       }
     });
   }
@@ -474,21 +491,35 @@ class ApilotExtension implements vscode.Disposable {
         })
       );
     }
-    if (focus) this.post({ type: "focus", ...focus });
+    if (!focus) return;
+    // A panel that has just been created is not listening yet.
+    if (this.panelReady) this.post({ type: "focus", ...focus });
+    else this.pendingFocus = focus;
   }
 
   private attachPanel(panel: vscode.WebviewPanel): void {
     this.panel = panel;
+    this.panelReady = false;
     panel.iconPath = vscode.Uri.joinPath(this.ctx.extensionUri, "assets", "icon.png");
     panel.webview.options = { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.ctx.extensionUri, "dist", "webview")] };
     panel.webview.html = this.html(panel.webview);
-    panel.onDidDispose(() => (this.panel = undefined), null, this.disposables);
+    panel.onDidDispose(() => {
+      this.panel = undefined;
+      this.panelReady = false;
+      this.pendingFocus = undefined;
+    }, null, this.disposables);
     panel.webview.onDidReceiveMessage(async (msg: { type: string; reqId: number; method: string; args: any }) => {
       if (msg.type !== "call") return;
       try {
         this.post({ type: "result", reqId: msg.reqId, result: await this.handle(msg.method, msg.args ?? {}) });
       } catch (err) {
         this.post({ type: "result", reqId: msg.reqId, error: err instanceof Error ? err.message : String(err) });
+      }
+      // The page asks for the state as it starts listening.
+      if (msg.method === "state") {
+        this.panelReady = true;
+        if (this.pendingFocus) this.post({ type: "focus", ...this.pendingFocus });
+        this.pendingFocus = undefined;
       }
     }, null, this.disposables);
   }
@@ -537,8 +568,8 @@ class ApilotExtension implements vscode.Disposable {
       }
       case "run": {
         const { project, ws: workspace, endpointId } = this.hub.resolveEndpoint(a.id, a.project);
-        const r: RunOutcome = await workspace.run(endpointId, a.env ?? this.envFor(project.id));
-        if (r.diff?.breaking) this.alertBreaking(endpointId, r.diff.summary.breaking);
+        const r: RunOutcome = await workspace.run(endpointId, a.env || this.envFor(project.id));
+        if (r.diff?.breaking) this.alertBreaking({ project: project.id, endpointId, snapshotId: r.snapshot.id, count: r.diff.summary.breaking });
         this.scheduleRefresh();
         return r;
       }
@@ -563,16 +594,29 @@ class ApilotExtension implements vscode.Disposable {
       }
       case "variables": {
         const project = a.project ? this.hub.project(a.project) : this.activeProject();
-        const env = a.env ?? this.envFor(project.id);
-        const name = env ?? this.hub.workspace(project.id).envName();
+        const env = a.env || this.envFor(project.id);
+        const name = env || this.hub.workspace(project.id).envName();
         return { env: name, project: project.id, variables: await this.hub.workspace(project.id).variables(name) };
       }
       case "setSecret": {
         const project = a.project ? this.hub.project(a.project) : this.activeProject();
-        const env = a.env ?? this.envFor(project.id) ?? this.hub.workspace(project.id).envName();
+        const env = a.env || this.envFor(project.id) || this.hub.workspace(project.id).envName();
         await this.hub.workspace(project.id).setVariable(env, a.name, "secret", a.value);
         return null;
       }
+      case "mockStart":
+      case "mockStop":
+        try {
+          if (method === "mockStop") await this.mock.stop();
+          else await this.mock.start(a.project ? this.hub.project(a.project) : this.activeProject(), { quiet: true });
+        } catch (err) {
+          // Shown here too: the button that was pressed may have no room for it.
+          vscode.window.showErrorMessage(`Apilot: mock server - ${err instanceof Error ? err.message : String(err)}`);
+          throw err;
+        }
+        return null;
+      case "mockLog":
+        return this.mock.showLog();
       case "openFile":
         return this.openFile(a.file, a.line, a.project);
       case "nativeDiff":
@@ -597,30 +641,42 @@ class ApilotExtension implements vscode.Disposable {
     }));
     if (!this.hasProject) return { hasProject: false, hasFolder: this.folders.length > 0, projects };
 
-    const active = this.activeProject();
-    const reg = this.hub.workspace(active.id).registry();
-    const endpoints = this.hub.listEndpoints().map(({ project, endpoint }) => ({
-      ...endpoint,
-      project: project.id,
-      health: this.health(project.id, endpoint.id),
-    }));
-    const projectEnvs: Record<string, { env?: string; environments: string[] }> = {};
+    // A project with a broken apilot.yaml is reported; the others keep working.
+    const registries = new Map<string, ProjectRegistry>();
+    const errors: string[] = [];
     for (const p of this.hub.projects) {
       if (!p.hasApilot) continue;
-      const names = this.hub.workspace(p.id).registry().environments.map((e) => e.name);
-      projectEnvs[p.id] = { env: this.envFor(p.id), environments: names };
+      try {
+        registries.set(p.id, this.hub.workspace(p.id).registry());
+      } catch (err) {
+        errors.push(`${p.id}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const preferred = this.activeProject();
+    const active = registries.has(preferred.id) ? preferred : this.hub.projects.find((p) => registries.has(p.id)) ?? preferred;
+    const reg = registries.get(active.id);
+    const endpoints: unknown[] = [];
+    const projectEnvs: Record<string, { env?: string; environments: string[] }> = {};
+    const projectCollections: Record<string, ProjectRegistry["collections"]> = {};
+    for (const [id, r] of registries) {
+      for (const endpoint of r.endpoints) endpoints.push({ ...endpoint, project: id, health: this.health(id, endpoint.id) });
+      projectEnvs[id] = { env: this.envFor(id), environments: r.environments.map((e) => e.name) };
+      projectCollections[id] = r.collections;
     }
     return {
       hasProject: true,
       hasFolder: true,
       projects,
       activeProject: active.id,
-      project: reg.project,
-      env: this.envFor(active.id),
-      environments: reg.environments.map((e) => e.name),
+      project: reg?.project ?? { name: active.name, codegen: {} },
+      env: projectEnvs[active.id]?.env,
+      environments: projectEnvs[active.id]?.environments ?? [],
       projectEnvs,
-      collections: reg.collections,
+      projectCollections,
+      collections: reg?.collections ?? [],
       endpoints,
+      errors,
+      mock: this.mock.info() ?? null,
     };
   }
 
@@ -653,13 +709,26 @@ class ApilotExtension implements vscode.Disposable {
           : { kind: "endpoint", label: String(item.label), id: (item as EndpointItem).endpointId, project: projects[0]!.id }
       );
     }
-    return projects.map((p) => ({ kind: "project", label: p.name, id: p.id }));
+    return this.listedProjects().map((p) => ({ kind: "project", label: p.name, id: p.id }));
+  }
+
+  /** Projects with Apilot first; folders still to be set up after them. */
+  listedProjects(): ProjectEntry[] {
+    return [...this.hub.projects].sort((a, b) => Number(b.hasApilot) - Number(a.hasApilot));
   }
 
   /** Collections and endpoints of one project, for the sidebar tree. */
   childrenOf(project: ProjectEntry, parent?: CollectionItem): vscode.TreeItem[] {
     if (!project.hasApilot) return [];
-    const reg = this.hub.workspace(project.id).registry();
+    let reg: ProjectRegistry;
+    try {
+      reg = this.hub.workspace(project.id).registry();
+    } catch (err) {
+      const item = new vscode.TreeItem("apilot.yaml has an error");
+      item.iconPath = new vscode.ThemeIcon("error");
+      item.tooltip = err instanceof Error ? err.message : String(err);
+      return [item];
+    }
     const parentId = parent?.collectionId ?? "";
     const collections = reg.collections
       .filter((c) =>
@@ -729,7 +798,7 @@ class ApilotExtension implements vscode.Disposable {
     for (const p of this.hub.projects) {
       if (!p.hasApilot) continue;
       const rel = path.relative(p.root, doc.uri.fsPath).split(path.sep).join("/");
-      if (!rel.startsWith(".apilot/collections/") || !rel.endsWith(".yaml") || rel.endsWith("_folder.yaml")) continue;
+      if (!rel.startsWith(".apilot/collections/") || !/\.ya?ml$/.test(rel) || /_folder\.ya?ml$/.test(rel)) continue;
       const ws = this.hub.workspace(p.id);
       const ep = ws.registry().endpoints.find((e) => e.file === rel);
       if (!ep) continue;
@@ -768,13 +837,26 @@ class ApilotExtension implements vscode.Disposable {
     this.mcpRegistration?.dispose();
     for (const w of this.watchers) w.dispose();
     this.disposables.forEach((d) => d.dispose());
+    clearTimeout(this.refreshTimer); // stopping the mock server asks for one
   }
 }
 
+/** Keep Apilot's local state (the bridge token, old snapshots) out of git. */
 function ensureLocalIgnored(root: string): void {
-  const file = path.join(root, ".apilot", ".gitignore");
-  const current = fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : "";
-  if (!/^\.local\/?$/m.test(current)) fs.writeFileSync(file, `${current}${current && !current.endsWith("\n") ? "\n" : ""}# local-only Apilot state (never commit)\n.local/\n`);
+  // A workspace folder without a project of its own (a monorepo root) gets the
+  // ignore file inside .local, so nothing new shows up in git.
+  const isProject = fs.existsSync(path.join(root, ".apilot", "apilot.yaml"));
+  const file = path.join(root, ".apilot", ...(isProject ? [".gitignore"] : [".local", ".gitignore"]));
+  const present = isProject ? /^\.local\/?\r?$/m : /^\*\r?$/m;
+  const rule = isProject ? "# local-only Apilot state (never commit)\n.local/\n" : "*\n";
+  try {
+    const current = fs.existsSync(file) ? fs.readFileSync(file, "utf-8") : "";
+    if (present.test(current)) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${current}${current && !current.endsWith("\n") ? "\n" : ""}${rule}`);
+  } catch (err) {
+    console.error(`[apilot] could not write ${file}`, err); // never stops activation
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -785,11 +867,12 @@ class ProjectItem extends vscode.TreeItem {
   constructor(readonly project: ProjectEntry) {
     super(
       project.name,
-      project.hasApilot ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None
+      // Open by default, so every project's endpoints show at once.
+      project.hasApilot ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.None
     );
     this.contextValue = "project";
     this.iconPath = new vscode.ThemeIcon(project.hasApilot ? "folder-library" : "folder");
-    this.description = project.hasApilot ? project.relPath : "not initialized";
+    this.description = project.hasApilot ? project.relPath : "click to set up";
     this.tooltip = new vscode.MarkdownString(
       `${project.hasApilot ? "**Apilot project**" : "No Apilot project in this folder yet"}\n\n\`${project.root}\``
     );
@@ -852,7 +935,7 @@ class EndpointTree implements vscode.TreeDataProvider<vscode.TreeItem> {
     if (projects.length === 1) {
       return this.ext.childrenOf(projects[0]!, parent instanceof CollectionItem ? parent : undefined);
     }
-    if (!parent) return projects.map((p) => new ProjectItem(p));
+    if (!parent) return this.ext.listedProjects().map((p) => new ProjectItem(p));
     if (parent instanceof ProjectItem) return this.ext.childrenOf(parent.project, undefined);
     if (parent instanceof CollectionItem) return this.ext.childrenOf(parent.project, parent);
     return [];

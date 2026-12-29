@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, ChevronRight, Download, FolderPlus, KeyRound, LayoutDashboard, PanelLeftClose, Play, Plus, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, Download, FolderPlus, KeyRound, LayoutDashboard, PanelLeftClose, Play, Plus, RadioTower, Search } from "lucide-react";
 import { call, HEALTH_LABEL, type AppState } from "../api";
 import type { View } from "../App";
 
@@ -35,29 +35,31 @@ export function Sidebar({
   const eps = (state.endpoints ?? []).filter((e) => !needle || `${e.name} ${e.url} ${e.id}`.toLowerCase().includes(needle));
   const projects = state.projects ?? [];
   const multi = projects.length > 1;
-  const name = (id: string) => state.collections!.find((c) => c.id === id)?.name ?? (id || "Endpoints");
+  const name = (pid: string, id: string) =>
+    (state.projectCollections?.[pid] ?? state.collections ?? []).find((c) => c.id === id)?.name ?? (id || "Endpoints");
   const toggle = (id: string) => setClosed((s) => (s.has(id) ? (s.delete(id), new Set(s)) : new Set(s.add(id))));
   const toggleProject = (id: string) => setClosedProjects((s) => (s.has(id) ? (s.delete(id), new Set(s)) : new Set(s.add(id))));
   const nav = (kind: View["kind"], label: string, icon: JSX.Element) => (
-    <button className="icon" title={label} aria-label={label} aria-pressed={view.kind === kind} onClick={() => setView({ kind } as View)}>
+    <button className="icon" title={label} aria-label={label} aria-pressed={view.kind === kind} onClick={() => setView({ kind, project } as View)}>
       {icon}
     </button>
   );
 
   /** Endpoint rows for one project, grouped by collection. */
-  const collectionsOf = (list: Endpoint[]) => {
+  const collectionsOf = (pid: string, list: Endpoint[]) => {
     const groups = [...new Set(list.map((e) => e.collectionId))];
     return groups.map((g) => {
       const items = list.filter((e) => e.collectionId === g);
+      const key = `${pid}/${g}`;
       return (
-        <div key={g} role="group" aria-label={name(g)}>
-          <button className="group" onClick={() => toggle(g)} aria-expanded={!closed.has(g)}>
-            {closed.has(g) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-            <span className="ellipsis">{name(g)}</span>
+        <div key={g} role="group" aria-label={name(pid, g)}>
+          <button className="group" onClick={() => toggle(key)} aria-expanded={!closed.has(key)}>
+            {closed.has(key) ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+            <span className="ellipsis">{name(pid, g)}</span>
             <span className="spacer" />
             <span className="count">{items.length}</span>
           </button>
-          {!closed.has(g) &&
+          {!closed.has(key) &&
             items.map((e) => {
               const active = view.kind === "endpoint" && view.id === e.id && (view.project ?? project) === e.project;
               return (
@@ -88,13 +90,26 @@ export function Sidebar({
         {nav("new", "New endpoint", <Plus size={15} />)}
         {nav("import", "Import cURL / Postman / OpenAPI", <Download size={15} />)}
         {nav("runAll", "Run all", <Play size={15} />)}
+        <button
+          className={`icon ${state.mock ? "selected" : ""}`}
+          title={state.mock ? `Mock server on port ${state.mock.port}. Click to stop` : "Start mock server"}
+          aria-label={state.mock ? "Stop mock server" : "Start mock server"}
+          aria-pressed={!!state.mock}
+          onClick={() => {
+            // The extension reports a failure itself.
+            void call(state.mock ? "mockStop" : "mockStart", { project })?.catch(() => {});
+            if (!state.mock) setView({ kind: "home", project });
+          }}
+        >
+          <RadioTower size={15} />
+        </button>
         <button className="icon" title="Hide sidebar" aria-label="Hide sidebar" onClick={onCollapse}>
           <PanelLeftClose size={15} />
         </button>
       </div>
       <div className="sidebar-top">
         <div className="row gap-s">
-          <select className="grow" value={state.env ?? ""} onChange={(e) => changeEnv(e.target.value)} aria-label="Environment" title="Environment">
+          <select className="grow" value={state.projectEnvs?.[project]?.env ?? state.env ?? ""} onChange={(e) => changeEnv(e.target.value)} aria-label="Environment" title="Environment">
             {(state.projectEnvs?.[project]?.environments ?? state.environments ?? []).map((n) => (
               <option key={n}>{n}</option>
             ))}
@@ -108,7 +123,7 @@ export function Sidebar({
       </div>
       <nav className="tree">
         {multi
-          ? projects.map((p) => {
+          ? [...projects].sort((a, b) => Number(b.hasApilot) - Number(a.hasApilot)).map((p) => {
               const list = eps.filter((e) => e.project === p.id);
               if (!p.hasApilot) {
                 return (
@@ -117,7 +132,7 @@ export function Sidebar({
                       <FolderPlus size={14} />
                       <span className="ellipsis">{p.name}</span>
                       <span className="spacer" />
-                      <span className="chip">init</span>
+                      <span className="chip">set up</span>
                     </button>
                   </div>
                 );
@@ -130,11 +145,11 @@ export function Sidebar({
                     <span className="spacer" />
                     <span className="count">{list.length}</span>
                   </button>
-                  {!closedProjects.has(p.id) && collectionsOf(list)}
+                  {!closedProjects.has(p.id) && <div className="nested">{collectionsOf(p.id, list)}</div>}
                 </div>
               );
             })
-          : collectionsOf(eps)}
+          : collectionsOf(project, eps)}
         {!eps.length && !multi && (
           <div className="side-empty">
             {q ? (
@@ -142,10 +157,10 @@ export function Sidebar({
             ) : (
               <>
                 <p className="muted small">No endpoints yet.</p>
-                <button className="primary" onClick={() => setView({ kind: "new" })}>
+                <button className="primary" onClick={() => setView({ kind: "new", project })}>
                   <Plus size={14} /> New endpoint
                 </button>
-                <button onClick={() => setView({ kind: "import" })}>
+                <button onClick={() => setView({ kind: "import", project })}>
                   <Download size={14} /> Import
                 </button>
               </>

@@ -161,6 +161,6 @@ describe("App", () => {
     const sidebar = document.querySelector(".sidebar")!;
     expect(within(sidebar).getByText("Service API")).toBeInTheDocument();
     expect(within(sidebar).getByText("Root")).toBeInTheDocument();
-    expect(within(sidebar).getByText("init")).toBeInTheDocument();
+    expect(within(sidebar).getByText("set up")).toBeInTheDocument();
   });
 });

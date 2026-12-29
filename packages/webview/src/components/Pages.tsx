@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { KeyRound, Play, Trash2, Upload } from "lucide-react";
-import { call, confirm, type AppState, type ProjectInfo } from "../api";
+import type { CollectionEntry } from "@apilot/core";
+import { call, confirm, type ProjectInfo } from "../api";
 import type { View } from "../App";
+import { isSecretName, type Variable } from "./Credentials";
 import { Empty, Spinner } from "./ResultTabs";
-
-interface Variable {
-  name: string;
-  type: "text" | "secret";
-  value?: string;
-  hasValue?: boolean;
-}
 
 export function WelcomePage({ hasFolder, projects }: { hasFolder: boolean; projects?: ProjectInfo[] }) {
   const others = (projects ?? []).filter((p) => p.hasApilot);
@@ -46,12 +41,14 @@ export function EnvironmentsPage({ project, env, environments, version, changeEn
   const [notice, setNotice] = useState("");
   const [newVar, setNewVar] = useState<{ name: string; type: "text" | "secret"; value: string }>({ name: "", type: "text", value: "" });
   const [newEnv, setNewEnv] = useState("");
+  /** Until the type is picked by hand, it follows the name. */
+  const picked = useRef(false);
 
   const load = () => call<{ variables: Variable[] }>("variables", { env, project }).then((r) => setVars(r.variables), (e: Error) => setError(e.message));
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [env, version]);
+  }, [env, project, version]);
 
   const act = async (p: Promise<unknown>, msg?: string) => {
     try {
@@ -66,14 +63,15 @@ export function EnvironmentsPage({ project, env, environments, version, changeEn
 
   const add = async () => {
     const name = newVar.name.trim();
-    if (!/^[A-Za-z_][\w.-]*$/.test(name)) return setError("Variable names start with a letter or _ and contain letters, digits, _ . -");
+    if (!/^[A-Za-z_]\w*$/.test(name)) return setError("Variable names start with a letter or _ and contain only letters, digits and _.");
     if (newVar.type === "secret") {
       await act(call("tool:set_variable", { env, project, name, type: "secret" }));
       if (newVar.value) await act(call("setSecret", { env, project, name, value: newVar.value }), `${name} saved to your keychain.`);
     } else {
       await act(call("tool:set_variable", { env, project, name, type: "text", value: newVar.value }));
     }
-    setNewVar({ name: "", type: newVar.type, value: "" });
+    picked.current = false;
+    setNewVar({ name: "", type: "text", value: "" });
   };
 
   const missing = vars.filter((v) => v.type === "secret" && !v.hasValue);
@@ -115,10 +113,10 @@ export function EnvironmentsPage({ project, env, environments, version, changeEn
           ))}
           <tr className="new">
             <td>
-              <input value={newVar.name} placeholder="name" onChange={(e) => setNewVar({ ...newVar, name: e.target.value })} aria-label="New variable name" />
+              <input value={newVar.name} placeholder="name" onChange={(e) => setNewVar({ ...newVar, name: e.target.value, type: picked.current ? newVar.type : isSecretName(e.target.value) ? "secret" : "text" })} aria-label="New variable name" />
             </td>
             <td>
-              <select value={newVar.type} onChange={(e) => setNewVar({ ...newVar, type: e.target.value as "text" | "secret" })} aria-label="New variable type">
+              <select value={newVar.type} onChange={(e) => ((picked.current = true), setNewVar({ ...newVar, type: e.target.value as "text" | "secret" }))} aria-label="New variable type">
                 <option value="text">text</option>
                 <option value="secret">secret</option>
               </select>
@@ -174,7 +172,7 @@ function VariableRow({ env, project, v, act }: { env: string; project?: string; 
         ) : (
           <div className="row gap-s">
             <span className={`dot ${v.hasValue ? "passed" : "failed"}`} />
-            <input type="password" value={secret} placeholder={v.hasValue ? "•••••••• (set; type to replace)" : "not set"} onChange={(e) => setSecret(e.target.value)} aria-label={`${v.name} secret value`} />
+            <input type="password" value={secret} placeholder={v.hasValue ? "•••••••• (set; type to replace)" : "not set"} onChange={(e) => setSecret(e.target.value)} onKeyDown={(e) => e.key === "Enter" && secret && act(call("setSecret", { env, project, name: v.name, value: secret }), `${v.name} saved to your keychain.`).then(() => setSecret(""))} aria-label={`${v.name} secret value`} />
             <button disabled={!secret} onClick={() => act(call("setSecret", { env, project, name: v.name, value: secret }), `${v.name} saved to your keychain.`).then(() => setSecret(""))}>
               Save
             </button>
@@ -281,7 +279,7 @@ interface RunAllResult {
   results: { endpointId: string; name: string; method: string; status?: number; timeMs?: number; passed: boolean; breaking: boolean; error?: string }[];
 }
 
-export function RunAllPage({ project, env, state, autorun, setView }: { project?: string; env: string; state: AppState; autorun?: boolean; setView: (v: View) => void }) {
+export function RunAllPage({ project, env, collections, autorun, setView }: { project?: string; env: string; collections: CollectionEntry[]; autorun?: boolean; setView: (v: View) => void }) {
   const [collection, setCollection] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<RunAllResult | null>(null);
@@ -314,7 +312,7 @@ export function RunAllPage({ project, env, state, autorun, setView }: { project?
       <div className="row gap wrap">
         <select value={collection} onChange={(e) => setCollection(e.target.value)} aria-label="Collection">
           <option value="">All collections</option>
-          {state.collections!.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
         <span className="muted">in <span className="chip">{env}</span></span>
         <button className="primary" disabled={busy} onClick={run}>

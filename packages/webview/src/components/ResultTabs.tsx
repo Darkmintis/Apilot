@@ -19,6 +19,12 @@ function useLoad<T>(fn: () => Promise<T>, deps: unknown[]): { data?: T; error?: 
   return { ...state, reload: () => setN((x) => x + 1) };
 }
 
+/** Run a change and keep its error on screen. */
+function useAction(): [string, (p: Promise<unknown>) => void] {
+  const [error, setError] = useState("");
+  return [error, (p) => void p.then(() => setError(""), (e: Error) => setError(e.message))];
+}
+
 const snapLabel = (s: SnapshotMeta) => `${new Date(s.timestamp).toLocaleString()} · ${s.status}${s.baseline ? " · baseline" : ""}${s.revision ? ` · v${s.revision}` : ""}`;
 
 export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
@@ -140,6 +146,7 @@ export function ChangesTab({ id, project, snapshots, version }: { id: string; pr
   const [from, setFrom] = useState<string>();
   const [to, setTo] = useState<string>();
   const { data, error, reload } = useLoad<Pair>(() => call("snapshotPair", { id, project, from, to }), [id, project, from, to, version]);
+  const [failed, run] = useAction();
 
   if (snapshots.length < 1) return <Empty>No responses yet. Send the request - the first successful response becomes the baseline, and later responses are compared to it.</Empty>;
   if (error) return <Empty>{error}</Empty>;
@@ -149,6 +156,7 @@ export function ChangesTab({ id, project, snapshots, version }: { id: string; pr
 
   return (
     <div className="changes">
+      {failed && <div className="banner error">{failed}</div>}
       <div className="row gap wrap">
         <select value={diff.fromId} onChange={(e) => setFrom(e.target.value)} aria-label="Compare from">
           {snapshots.map((s) => <option key={s.id} value={s.id}>{snapLabel(s)}</option>)}
@@ -163,7 +171,7 @@ export function ChangesTab({ id, project, snapshots, version }: { id: string; pr
             <button onClick={() => call("nativeDiff", { kind: "snapshot", id, project, from: diff.fromId, to: diff.toId })}>
               <GitCompare size={14} /> Open in editor
             </button>
-            <button className="primary" onClick={() => call("tool:set_baseline", { endpointId: id, project, snapshotId: diff.toId }).then(() => (setFrom(undefined), setTo(undefined), reload()))}>
+            <button className="primary" onClick={() => run(call("tool:set_baseline", { endpointId: id, project, snapshotId: diff.toId }).then(() => (setFrom(undefined), setTo(undefined), reload())))}>
               Accept as baseline
             </button>
           </>
@@ -233,9 +241,12 @@ export function ChangesTab({ id, project, snapshots, version }: { id: string; pr
 // ---------------------------------------------------------------------------
 
 export function HistoryTab({ id, project, snapshots, shownId, show }: { id: string; project?: string; snapshots: SnapshotMeta[]; shownId?: string; show: (id: string) => void }) {
+  const [failed, run] = useAction();
   if (!snapshots.length) return <Empty>No saved responses yet.</Empty>;
   const baseline = snapshots.find((s) => s.baseline);
   return (
+    <>
+    {failed && <div className="banner error">{failed}</div>}
     <table className="history">
       <thead>
         <tr>
@@ -265,7 +276,7 @@ export function HistoryTab({ id, project, snapshots, shownId, show }: { id: stri
                 </button>
               )}
               {!s.baseline && s.passed && (
-                <button className="icon" title="Make baseline" aria-label="Make baseline" onClick={() => call("tool:set_baseline", { endpointId: id, project, snapshotId: s.id })}>
+                <button className="icon" title="Make baseline" aria-label="Make baseline" onClick={() => run(call("tool:set_baseline", { endpointId: id, project, snapshotId: s.id }))}>
                   <Flag size={14} />
                 </button>
               )}
@@ -274,7 +285,7 @@ export function HistoryTab({ id, project, snapshots, shownId, show }: { id: stri
                   className="icon danger"
                   title="Delete response"
                   aria-label="Delete response"
-                  onClick={async () => (await confirm("Delete this saved response?", "Delete", `${new Date(s.timestamp).toLocaleString()} · ${s.status}`)) && call("tool:delete_snapshot", { endpointId: id, project, snapshotId: s.id })}
+                  onClick={async () => (await confirm("Delete this saved response?", "Delete", `${new Date(s.timestamp).toLocaleString()} · ${s.status}`)) && run(call("tool:delete_snapshot", { endpointId: id, project, snapshotId: s.id }))}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -284,6 +295,7 @@ export function HistoryTab({ id, project, snapshots, shownId, show }: { id: stri
         ))}
       </tbody>
     </table>
+    </>
   );
 }
 
@@ -294,6 +306,7 @@ export function VersionsTab({ id, project, revisions, dirty }: { id: string; pro
   const [from, setFrom] = useState<number>();
   const [to, setTo] = useState<number>();
   const enough = revisions.length >= 2;
+  const [failed, run] = useAction();
   const { data, error } = useLoad<{ from: Revision; to: Revision; changes: RevisionChange[] }>(
     () => (enough ? call("tool:diff_revisions", { endpointId: id, project, from, to }) : Promise.resolve(undefined as never)),
     [id, project, from, to, latest]
@@ -301,6 +314,7 @@ export function VersionsTab({ id, project, revisions, dirty }: { id: string; pro
 
   return (
     <div className="versions">
+      {failed && <div className="banner error">{failed}</div>}
       <ul className="timeline">
         {revisions.map((r) => (
           <li key={r.revision}>
@@ -312,7 +326,7 @@ export function VersionsTab({ id, project, revisions, dirty }: { id: string; pro
                 className="link"
                 disabled={dirty}
                 title={dirty ? "Save or discard your edits first" : `Restore v${r.revision} as a new version`}
-                onClick={async () => (await confirm(`Restore v${r.revision}?`, "Restore", "The current request is kept as a version, so you can undo this.")) && call("tool:restore_revision", { endpointId: id, project, revision: r.revision })}
+                onClick={async () => (await confirm(`Restore v${r.revision}?`, "Restore", "The current request is kept as a version, so you can undo this.")) && run(call("tool:restore_revision", { endpointId: id, project, revision: r.revision }))}
               >
                 Restore
               </button>
