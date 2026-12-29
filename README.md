@@ -165,7 +165,7 @@ code --install-extension ./apilot-*.vsix --force
 ```
 
 Without the GitHub CLI, grab the `.vsix` from the release page and pass the exact file name,
-e.g. `code --install-extension apilot-0.2.0.vsix`.
+e.g. `code --install-extension apilot-0.3.0.vsix`.
 
 Once the Marketplace listing is live, `code --install-extension darkmintis.apilot` is the
 shorter path — and publishing to Open VSX would give Cursor the same one-liner.
