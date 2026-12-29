@@ -1,212 +1,144 @@
-/// Apilot Traffic Capture Plugin
-///
-/// A Dio interceptor that captures API request/response pairs into
-/// `.apilot/snapshots/` for the Apilot extension and CLI to pick up.
-/// Secrets are redacted automatically.
-library apilot_capture;
-
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:path/path.dart' as p;
 
-export 'src/apilot_capture_platform.dart';
+import 'redaction.dart';
 
-/// Configuration for redacting secrets from captured snapshots.
+/// Where snapshots go, and extra secret values to mask. Default rules
+/// (auth headers, secret query params and body keys) are always applied.
 class RedactionConfig {
-  /// List of secret string values to mask from all captured data.
-  final List<String> secrets;
-
-  /// Directory where snapshots are stored.
-  /// Defaults to `.apilot/snapshots` relative to the working directory.
-  final String? snapshotsDir;
-
-  /// Optional project root for relative path resolution.
-  final String? projectRoot;
-
   RedactionConfig({
     this.secrets = const [],
     this.snapshotsDir,
     this.projectRoot,
+    this.retention = 20,
   });
 
-  String get snapshotsPath {
-    if (snapshotsDir != null) {
-      return snapshotsDir!;
-    }
-    final root = projectRoot ?? Directory.current.path;
-    return p.join(root, '.apilot', 'snapshots');
-  }
+  final List<String> secrets;
+  final String? snapshotsDir;
+  final String? projectRoot;
+
+  /// Newest captured snapshots kept per endpoint.
+  final int retention;
+
+  String get snapshotsPath =>
+      snapshotsDir ??
+      p.join(projectRoot ?? Directory.current.path, '.apilot', 'snapshots');
 }
 
-/// Dio interceptor that captures traffic into Apilot snapshots.
 class ApilotCaptureInterceptor extends Interceptor {
-  final RedactionConfig redaction;
-
   ApilotCaptureInterceptor({RedactionConfig? redaction})
-      : redaction = redaction ?? RedactionConfig() {
-    _ensureSnapshotsDir();
-  }
+      : redaction = redaction ?? RedactionConfig();
 
-  void _ensureSnapshotsDir() {
-    final dir = Directory(redaction.snapshotsPath);
-    if (!dir.existsSync()) {
-      dir.createSync(recursive: true);
-    }
-  }
+  final RedactionConfig redaction;
+  static const _clock = '_apilotClock';
+  static int _seq = 0;
 
-  /// Derive an endpoint ID from method + URL path.
-  /// e.g. GET /users/123 → "users.get"
-  String _endpointId(RequestOptions options) {
-    final method = options.method.toLowerCase();
-    final pathSegments = options.path.split('/').where((s) => s.isNotEmpty).toList();
-
-    // Remove numeric IDs and replace with the resource name
-    // e.g. ["users", "123"] → "users"
-    String resource = 'root';
-    if (pathSegments.isNotEmpty) {
-      // Find the first non-numeric segment as the resource
-      for (final seg in pathSegments) {
-        final isNumeric = double.tryParse(seg) != null;
-        if (!isNumeric) {
-          resource = seg;
-          break;
-        }
-      }
-    }
-
-    // Use the last path param (e.g., "users/:id" → "users.get")
-    // But for nested paths like "users/:id/posts" → "users.posts.get"
-    final parts = <String>[];
-    for (var i = 0; i < pathSegments.length; i++) {
-      final seg = pathSegments[i];
-      final isNumeric = double.tryParse(seg) != null;
-      if (!isNumeric) {
-        parts.add(seg.replaceAll('-', '_').replaceAll('.','_'));
-      }
-    }
-
-    if (parts.isEmpty) return '${resource}.${method}';
-    return '${parts.join('.')}.${method}';
-  }
-
-  /// Redact secret values from a string.
-  String _redactString(String input) {
-    String result = input;
-    for (final secret in redaction.secrets) {
-      if (secret.isNotEmpty) {
-        result = result.replaceAll(secret, '***REDACTED***');
-      }
-    }
-    return result;
-  }
-
-  /// Recursively redact secrets from a JSON-compatible value.
-  dynamic _redactValue(dynamic value) {
-    if (value is String) {
-      return _redactString(value);
-    }
-    if (value is Map) {
-      return Map.fromEntries(
-        value.entries.map((e) => MapEntry(e.key, _redactValue(e.value))),
-      );
-    }
-    if (value is List) {
-      return value.map(_redactValue).toList();
-    }
-    return value;
-  }
-
-  /// Redact headers (case-insensitive matching for common auth headers).
-  Map<String, dynamic> _redactHeaders(Map<String, dynamic> headers) {
-    final result = <String, dynamic>{};
-    for (final entry in headers.entries) {
-      final key = entry.key.toLowerCase();
-      final value = entry.value.toString();
-      if (key == 'authorization' || key == 'cookie' || key == 'set-cookie') {
-        result[entry.key] = _redactString(value);
-      } else {
-        result[entry.key] = _redactString(value);
-      }
-    }
-    return result;
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    options.extra[_clock] = Stopwatch()..start();
+    handler.next(options);
   }
 
   @override
-  void onResponse(Response response, RequestInterceptorHandler handler) {
-    try {
-      _saveSnapshot(response);
-    } catch (e, st) {
-      // Silently fail - don't break the app's request flow
-      stderr.writeln('[apilot_capture] Failed to save snapshot: $e');
-    }
-    super.onResponse(response, handler);
+  void onResponse(
+      Response<dynamic> response, ResponseInterceptorHandler handler) {
+    _save(response);
+    handler.next(response);
   }
 
   @override
-  void onError(DioException err, RequestInterceptorHandler handler) {
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    final response = err.response;
+    if (response != null) _save(response, failed: true);
+    handler.next(err);
+  }
+
+  /// `options.extra['apilotEndpoint']` (e.g. "users.get") wins; otherwise the
+  /// path with ids and token-like segments dropped, safe on every file system.
+  String _endpointId(RequestOptions o) {
+    final given = o.extra['apilotEndpoint'];
+    if (given is String && RegExp(r'^[\w-]+([./][\w-]+)*$').hasMatch(given)) {
+      return given;
+    }
+    final idLike = RegExp(
+        r'^(\d+|[0-9a-f]{8}-[0-9a-f-]{27}|(?=.*\d)[\w.~-]{16,})$',
+        caseSensitive: false);
+    final parts = [
+      for (final s in o.uri.pathSegments)
+        if (s.isNotEmpty && !idLike.hasMatch(s))
+          s.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_'),
+    ];
+    return '${parts.isEmpty ? 'root' : parts.join('.')}.${o.method.toLowerCase()}';
+  }
+
+  void _save(Response<dynamic> response, {bool failed = false}) {
     try {
-      if (err.response != null) {
-        _saveSnapshot(err.response!, error: err);
-      }
+      final o = response.requestOptions;
+      final r = Redactor(redaction.secrets);
+      final endpointId = _endpointId(o);
+      // Milliseconds, like the CLI: file names sort by time across both.
+      final now = DateTime.fromMillisecondsSinceEpoch(
+          DateTime.now().millisecondsSinceEpoch,
+          isUtc: true);
+      final id =
+          'dart-${now.millisecondsSinceEpoch}-${'${_seq++}'.padLeft(6, '0')}';
+      final body = r.payload(response.data);
+      final request = r.payload(o.data);
+      final status = response.statusCode ?? 0;
+      final snapshot = {
+        'id': id,
+        'endpointId': endpointId,
+        'timestamp': now.toIso8601String(),
+        'request': {
+          'method': o.method,
+          'url': r.url(o.uri),
+          'headers': r.headers(o.headers),
+          'body': request == null || request is String
+              ? request
+              : jsonEncode(request),
+        },
+        'status': status,
+        'headers': r.headers(response.headers.map),
+        'body': body,
+        'timeMs': (o.extra[_clock] as Stopwatch?)?.elapsedMilliseconds ?? 0,
+        'size': utf8.encode(body is String ? body : jsonEncode(body)).length,
+        'passed': !failed && status >= 200 && status < 400,
+        'failures': failed
+            ? [
+                {'field': 'status', 'message': 'HTTP $status'}
+              ]
+            : <Object>[],
+      };
+      final dir = Directory(
+          p.joinAll([redaction.snapshotsPath, ...endpointId.split('/')]))
+        ..createSync(recursive: true);
+      final stamp = now.toIso8601String().replaceAll(RegExp('[:.]'), '-');
+      File(p.join(dir.path, '$stamp.$id.json')).writeAsStringSync(
+          '${const JsonEncoder.withIndent('  ').convert(snapshot)}\n');
+      _prune(dir);
     } catch (e) {
-      stderr.writeln('[apilot_capture] Failed to save error snapshot: $e');
+      stderr.writeln(
+          '[apilot_capture] Failed to save snapshot: ${e.runtimeType}');
     }
-    super.onError(err, handler);
   }
 
-  void _saveSnapshot(Response response, {DioException? error}) {
-    final options = response.requestOptions;
-    final endpointId = _endpointId(options);
-    final timestamp = DateTime.now().toUtc().toIso8601String();
-
-    final bodyRaw = response.data is String
-        ? response.data as String
-        : jsonEncode(response.data);
-
-    final bodyJson = response.data is Map || response.data is List
-        ? response.data
-        : bodyRaw;
-
-    final snapshot = {
-      'id': '$endpointId-${DateTime.now().millisecondsSinceEpoch}',
-      'endpointId': endpointId,
-      'timestamp': timestamp,
-      'request': {
-        'method': options.method,
-        'url': _redactString(options.uri.toString()),
-        'headers': _redactHeaders(
-          (options.headers ?? {}).map((k, v) => MapEntry(k, v is List ? v.join(', ') : v?.toString() ?? '')),
-        ),
-        'body': options.data != null ? _redactString(options.data.toString()) : null,
-      },
-      'status': response.statusCode ?? 0,
-      'headers': _redactHeaders(
-        response.headers.map((k, v) => MapEntry(k, v.join(', '))),
-      ),
-      'body': _redactValue(bodyJson) as dynamic,
-      'bodyRaw': _redactString(bodyRaw),
-      'timeMs': response.requestOptions.sendTimeout,
-      'size': bodyRaw.length,
-      'passed': (response.statusCode ?? 0) >= 200 && (response.statusCode ?? 0) < 400,
-      'failures': error != null
-          ? [{'message': _redactString(error.toString()), 'status': response.statusCode}]
-          : [],
-    };
-
-    final dir = Directory(redaction.snapshotsPath);
-    if (!dir.existsSync()) {
-      dir.createSync(recursive: true);
+  /// Only prunes files this plugin wrote, never CLI snapshots or the baseline.
+  void _prune(Directory dir) {
+    final marker = File(p.join(dir.path, 'baseline'));
+    final baseline =
+        marker.existsSync() ? marker.readAsStringSync().trim() : null;
+    final mine = [
+      for (final f in dir.listSync().whereType<File>())
+        if (p.basename(f.path).contains('.dart-') &&
+            (baseline == null ||
+                !p.basename(f.path).endsWith('.$baseline.json')))
+          f,
+    ]..sort((a, b) => b.path.compareTo(a.path));
+    for (final f in mine.skip(redaction.retention)) {
+      f.deleteSync();
     }
-
-    final endpointDir = Directory(p.join(dir.path, endpointId));
-    if (!endpointDir.existsSync()) {
-      endpointDir.createSync(recursive: true);
-    }
-
-    final fileName = '${snapshot['id']!.toString()}.json';
-    final file = File(p.join(endpointDir.path, fileName));
-    file.writeAsStringSync(jsonEncode(snapshot));
   }
 }

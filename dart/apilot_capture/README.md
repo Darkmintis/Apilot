@@ -22,22 +22,52 @@ final dio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
   ..interceptors.add(ApilotCaptureInterceptor());
 ```
 
-That's it. Every request and response is automatically:
-1. Saved as a JSON snapshot in `.apilot/snapshots/<endpointId>/`
-2. Redacted for any registered secret values
-3. Available for diffing via `apilot diff` or the VS Code extension
+Every response (including error responses) is saved as
+`.apilot/snapshots/<endpointId>/<timestamp>.<id>.json`, the same layout the CLI
+and the VS Code extension use. The newest 20 captures per endpoint are kept.
+Add it in debug builds only.
 
-## How It Works
+## Phones and emulators
 
-- **Endpoint ID**: Derived from the HTTP method + URL path (e.g. `users.get` for `GET /users/:id`).
-- **Snapshots**: Written to `.apilot/snapshots/<endpoint-id>/<timestamp>.json`.
-- **Secrets**: Pass a `RedactionConfig` with your secret values and they will be masked in all saved snapshots.
+**Snapshots captured on a phone stay on the device.** They are written to the
+device's storage, not to your computer or your repository, so `apilot diff` and
+git never see them unless you copy them off. The default folder is relative to
+the working directory, which a mobile app usually cannot write to: pass a
+writable `snapshotsDir` (for example from `path_provider`). Capturing into the
+project works when the Dart process runs on your computer (tests, desktop,
+server and CLI apps).
+
+## Redaction
+
+Always on, before anything reaches disk:
+
+- credential headers (`Authorization`, `Cookie`, `Set-Cookie`, API keys, tokens)
+- secret query parameters (`token`, `api_key`, `password`, `signature`, ...)
+- secret body keys (`password`, `*token`, `*secret`, ...) in requests and responses
+- JWTs, `Bearer` values and AWS access keys wherever they appear
+
+Add your own values to mask everywhere:
 
 ```dart
 ApilotCaptureInterceptor(
-  redaction: RedactionConfig(secrets: ['my-secret-token']),
-  snapshotsDir: '/path/to/.apilot/snapshots',
+  redaction: RedactionConfig(
+    secrets: ['my-secret-token'],
+    snapshotsDir: '/path/to/.apilot/snapshots',
+  ),
 )
+```
+
+A secret that is part of the URL path (such as `/reset-password/<token>`) is not
+detected: add it to `secrets`. Review captures before committing them.
+
+## Endpoint ids
+
+The id comes from the URL path and method (`GET /users/42` is `users.get`, with
+ids left out). To compare captures with an endpoint you defined in Apilot, name
+it:
+
+```dart
+dio.get('/users/42', options: Options(extra: {'apilotEndpoint': 'users.profile'}));
 ```
 
 ## Integration with Apilot CLI
