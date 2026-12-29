@@ -23,6 +23,7 @@ import type {
   EnvironmentEntry,
   EnvironmentFile,
   ProjectRegistry,
+  Variable,
 } from "./types.js";
 
 export interface FileResolver {
@@ -60,6 +61,65 @@ export class NodeFileResolver implements FileResolver {
   }
 }
 
+/** Parse YAML, naming the file. Only the first line of the error is kept: the rest quotes the file, secrets included. */
+export function readYaml(raw: string, file: string): unknown {
+  try {
+    return parseYaml(raw);
+  } catch (err) {
+    throw new EndpointParseError(file, `Invalid YAML: ${(err as Error).message.split("\n")[0]!.replace(/:$/, "")}`);
+  }
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** A `name: value` section. Numbers and booleans are read as text. */
+function textMap(value: unknown, field: string, file: string): Record<string, string> | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isMap(value) || Object.values(value).some((v) => v !== null && typeof v === "object")) {
+    throw new EndpointParseError(file, `"${field}" must be a list of "name: value" lines`);
+  }
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, v === null ? "" : String(v)]));
+}
+
+const AUTH_FIELDS: Record<string, string[]> = { bearer: ["token"], basic: ["username", "password"], apiKey: ["name", "key"], custom: [], none: [] };
+
+function readAuth(value: unknown, file: string): EndpointFile["auth"] {
+  if (value === undefined || value === null) return undefined;
+  const given = isMap(value) ? String(value.type ?? "") : "";
+  const type = Object.keys(AUTH_FIELDS).find((t) => t.toLowerCase() === given.toLowerCase());
+  if (!isMap(value) || !type) throw new EndpointParseError(file, `"auth.type" must be one of ${Object.keys(AUTH_FIELDS).join(", ")}`);
+  for (const field of AUTH_FIELDS[type]!) {
+    if (typeof value[field] !== "string" && typeof value[field] !== "number") throw new EndpointParseError(file, `"auth.${field}" is required for ${type} auth`);
+  }
+  const out: Record<string, unknown> = { ...value, type };
+  for (const field of AUTH_FIELDS[type]!) out[field] = String(value[field]);
+  if (type === "apiKey") out.in = value.in === "query" ? "query" : "header";
+  if (type === "custom") out.headers = textMap(value.headers, "auth.headers", file) ?? {};
+  return out as unknown as EndpointFile["auth"];
+}
+
+function readExpect(value: unknown, file: string): EndpointFile["expect"] {
+  if (value === undefined || value === null) return undefined;
+  if (!isMap(value)) throw new EndpointParseError(file, '"expect" must look like "status: 200"');
+  const out: Record<string, unknown> = { ...value };
+  if (out.status !== undefined && out.status !== null) {
+    const status = Number(out.status);
+    if (!Number.isInteger(status)) throw new EndpointParseError(file, '"expect.status" must be a number');
+    out.status = status;
+  } else delete out.status;
+  return out as EndpointFile["expect"];
+}
+
+function readAfter(value: unknown, file: string): EndpointFile["after"] {
+  if (value === undefined || value === null) return undefined;
+  const steps = Array.isArray(value) ? value : [value];
+  return steps.map((step) => {
+    const set = isMap(step) ? textMap(step.set, "after.set", file) : undefined;
+    if (!set) throw new EndpointParseError(file, '"after" must look like "- set: { name: $.path }"');
+    return { set };
+  });
+}
+
 /**
  * Parses and validates a single endpoint file.
  * Throws `EndpointParseError` on structural problems.
@@ -68,18 +128,19 @@ export function parseEndpointFile(
   raw: string,
   file: string
 ): EndpointFile {
-  const doc = parseYaml(raw) as Partial<EndpointFile>;
+  const doc = readYaml(raw, file) as Partial<EndpointFile> | null;
 
-  if (!doc || typeof doc !== "object") {
+  if (!isMap(doc)) {
     throw new EndpointParseError(file, "File is empty or not a YAML mapping");
   }
 
   const required = ["name", "method", "url"];
   for (const field of required) {
-    if (doc[field as keyof EndpointFile] === undefined) {
+    if (doc[field as keyof EndpointFile] === undefined || doc[field as keyof EndpointFile] === null) {
       throw new EndpointParseError(file, `Missing required field: "${field}"`);
     }
   }
+  if (typeof doc.url !== "string") throw new EndpointParseError(file, '"url" must be text');
 
   const method = String(doc.method).toUpperCase();
   if (!isValidMethod(method)) {
@@ -90,36 +151,41 @@ export function parseEndpointFile(
   }
 
   return {
-    name: doc.name!,
+    name: String(doc.name),
     method: method as EndpointFile["method"],
-    url: doc.url!,
-    auth: doc.auth as EndpointFile["auth"] | undefined,
-    query: doc.query as Record<string, string> | undefined,
-    headers: doc.headers as Record<string, string> | undefined,
+    url: doc.url,
+    auth: readAuth(doc.auth, file),
+    query: textMap(doc.query, "query", file),
+    headers: textMap(doc.headers, "headers", file),
     body: doc.body ?? null,
-    expect: doc.expect as EndpointFile["expect"] | undefined,
-    after: doc.after as EndpointFile["after"] | undefined,
+    expect: readExpect(doc.expect, file),
+    after: readAfter(doc.after, file),
     watch: typeof doc.watch === "boolean" ? doc.watch : undefined,
     mock: doc.mock as EndpointFile["mock"] | undefined,
   };
+}
+
+/** `name: value` is shorthand for a text variable. */
+function readVariable(name: string, value: unknown, file: string): Variable {
+  if (!isMap(value)) return { type: "text", value: value === null || value === undefined ? "" : String(value) };
+  const type = String(value.type ?? "text").toLowerCase();
+  if (type !== "text" && type !== "secret") throw new EndpointParseError(file, `Variable "${name}": type must be text or secret`);
+  return (type === "secret" ? { ...value, type } : { ...value, type, value: String(value.value ?? "") }) as Variable;
 }
 
 export function parseEnvironmentFile(
   raw: string,
   file: string
 ): EnvironmentFile {
-  const doc = parseYaml(raw) as Partial<EnvironmentFile>;
+  const doc = readYaml(raw, file) as Partial<EnvironmentFile> | null;
 
-  if (!doc || typeof doc !== "object") {
+  if (!isMap(doc)) {
     throw new EndpointParseError(file, "File is empty or not a YAML mapping");
   }
-  if (!doc.name) {
-    throw new EndpointParseError(file, 'Missing required field: "name"');
-  }
-
   return {
-    name: doc.name!,
-    variables: (doc.variables ?? {}) as EnvironmentFile["variables"],
+    // The file name identifies an environment; `name:` inside is optional.
+    name: String(doc.name ?? file.replace(/^.*[\\/]/, "").replace(/\.ya?ml$/, "")),
+    variables: Object.fromEntries(Object.entries((doc.variables ?? {}) as Record<string, unknown>).map(([k, v]) => [k, readVariable(k, v, file)])),
   };
 }
 
@@ -148,9 +214,10 @@ export class Registry {
   /** Discover and index all collections and endpoints. */
   build(): ProjectRegistry {
     const projRaw = this.files.read(".apilot/apilot.yaml");
-    const project: ApilotProject = projRaw
-      ? (parseYaml(projRaw) as ApilotProject)
-      : { name: "apilot-project", codegen: {} };
+    const project: ApilotProject = (projRaw ? (readYaml(projRaw, ".apilot/apilot.yaml") as ApilotProject | null) : null) ?? {
+      name: "apilot-project",
+      codegen: {},
+    };
 
     const collections: CollectionEntry[] = [];
     const endpoints: EndpointEntry[] = [];
@@ -211,7 +278,7 @@ export class Registry {
       return i === -1 ? order.length : i;
     };
     const endpointFiles = entries
-      .filter((e) => e.endsWith(".yaml") && e !== "_folder.yaml")
+      .filter((e) => /\.ya?ml$/.test(e) && !/^_folder\.ya?ml$/.test(e))
       .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     const subFolders = entries.filter((e) => !e.includes(".")).sort();
 

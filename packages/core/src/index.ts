@@ -44,6 +44,8 @@ export { importSpec, tokenizeShell, type ImportSource, type ImportResult } from 
 export {
   ProjectHub,
   discoverProjects,
+  runAcross,
+  type AcrossResult,
   singleProjectContext,
   isToolContext,
   type ProjectEntry,

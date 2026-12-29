@@ -34,6 +34,11 @@ export class RequestRunner {
   /** Build a fully-resolved request from an endpoint definition + context. */
   resolve(endpoint: EndpointFile, ctx: RunContext): ResolvedRequest {
     const v = ctx.variables;
+    if (endpoint.method === "DELETE") {
+      for (const [, name] of endpoint.url.matchAll(/\/\{\{\s*(\w+)\s*\}\}(?=\/|\?|$)/g)) {
+        if (v[name!] === "") throw new RunnerError(`Variable "${name}" is empty, so this DELETE could hit the whole collection. Set it first.`);
+      }
+    }
     const headers: Record<string, string> = {};
     for (const [k, val] of Object.entries(endpoint.headers ?? {})) headers[k] = interpolate(String(val), v);
 
@@ -52,10 +57,9 @@ export class RequestRunner {
     let body: string | null = null;
     if (endpoint.body !== null && endpoint.body !== undefined) {
       const isObject = typeof endpoint.body === "object";
-      body = interpolate(isObject ? JSON.stringify(endpoint.body) : String(endpoint.body), v);
-      if (isObject && !Object.keys(headers).some((h) => h.toLowerCase() === "content-type")) {
-        headers["Content-Type"] = "application/json";
-      }
+      const type = Object.entries(headers).find(([h]) => h.toLowerCase() === "content-type")?.[1] ?? "";
+      body = isObject ? JSON.stringify(interpolateDeep(endpoint.body, v)) : interpolateText(String(endpoint.body), type, v);
+      if (isObject && !type) headers["Content-Type"] = "application/json";
     }
 
     return { method: endpoint.method, url: buildUrl(interpolate(endpoint.url, v), query), headers, body };
@@ -113,6 +117,26 @@ export class RequestRunner {
       failures,
     };
   }
+}
+
+/** Quotes and backslashes in a variable must not break a JSON body. */
+function interpolateDeep(node: unknown, v: Record<string, string>): unknown {
+  if (typeof node === "string") return interpolate(node, v);
+  if (Array.isArray(node)) return node.map((n) => interpolateDeep(n, v));
+  if (!node || typeof node !== "object") return node;
+  return Object.fromEntries(Object.entries(node).map(([k, n]) => [interpolate(k, v), interpolateDeep(n, v)]));
+}
+
+/** A text body, encoding variables the way its content type needs. */
+function interpolateText(body: string, contentType: string, v: Record<string, string>): string {
+  if (/x-www-form-urlencoded/i.test(contentType)) {
+    return body.replace(/\{\{[^{}]*\}\}/g, (ref) => encodeURIComponent(interpolate(ref, v)));
+  }
+  if (/json/i.test(contentType)) {
+    // Only a placeholder that is a whole quoted string is escaped; `[{{rawJson}}]` stays raw.
+    return interpolate(body.replace(/"(\{\{[^{}]*\}\})"/g, (_, ref: string) => JSON.stringify(interpolate(ref, v)).replace(/\{\{/g, "\\u007b{")), v);
+  }
+  return interpolate(body, v);
 }
 
 function buildUrl(base: string, query: Record<string, string>): string {

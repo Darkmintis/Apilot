@@ -14,7 +14,7 @@ import { existsSync, readFileSync, readdirSync, type Dirent } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { EndpointEntry } from "./types.js";
-import { Workspace } from "./workspace.js";
+import { Workspace, type RunAllItem } from "./workspace.js";
 
 /** A folder that may hold an Apilot project. */
 export interface ProjectEntry {
@@ -194,6 +194,8 @@ export interface ProjectHubOptions {
   timeout?: number;
   /** How many snapshots to keep per endpoint. */
   retention?: number;
+  /** Variables that replace the environment's for every run. */
+  variables?: Record<string, string>;
   /** How deep to look for nested projects. */
   discover?: DiscoverOptions;
 }
@@ -212,7 +214,7 @@ export class ProjectHub implements ToolContext {
     this._projects = projects;
     this.make =
       opts.makeWorkspace ??
-      ((root) => new Workspace(root, { timeout: opts.timeout, retention: opts.retention }));
+      ((root) => new Workspace(root, { timeout: opts.timeout, retention: opts.retention, variables: opts.variables }));
   }
 
   /** Every project in the workspace. */
@@ -261,8 +263,11 @@ export class ProjectHub implements ToolContext {
     if (byId) return byId;
     const byRel = this.projects.find((p) => p.relPath === norm);
     if (byRel) return byRel;
-    const byName = this.projects.find((p) => p.name === id);
-    if (byName) return byName;
+    const byName = this.projects.filter((p) => p.name === id);
+    if (byName.length > 1) {
+      throw new Error(`Several projects are called "${id}". Use the project id: ${byName.map((p) => p.id).join(", ")}.`);
+    }
+    if (byName.length) return byName[0];
     const suffix = this.projects.filter((p) => p.id.endsWith(`/${norm}`));
     return suffix.length === 1 ? suffix[0] : undefined;
   }
@@ -321,12 +326,14 @@ export class ProjectHub implements ToolContext {
     for (const project of this.projects) {
       if (!project.hasApilot) continue;
       const ws = this.workspace(project.id);
+      let known = false;
       try {
-        const { entry } = ws.endpoint(eid);
-        found.push({ project, ws, endpointId: entry.id });
+        known = ws.registry().endpoints.some((e) => e.id === eid);
       } catch {
-        // not in this project
+        /* this project's apilot.yaml is broken; it reports that when used */
       }
+      // A broken endpoint file must say what is wrong, not "not found".
+      if (known) found.push({ project, ws, endpointId: ws.endpoint(eid).entry.id });
     }
     if (found.length === 1) return found[0]!;
     if (found.length > 1) {
@@ -358,6 +365,69 @@ export class ProjectHub implements ToolContext {
     project.hasApilot = true;
     return { initialized: ws.apilotDir };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Running across projects
+// ---------------------------------------------------------------------------
+
+export interface AcrossResult {
+  /** The environment used, or a comma list when the projects differ. */
+  env: string;
+  results: (RunAllItem & { project: string })[];
+  passed: number;
+  /** Failed endpoints, plus projects that could not run at all. */
+  failed: number;
+  breaking: number;
+  /** Projects that could not run, e.g. one without the requested environment. */
+  errors: { project: string; error: string }[];
+}
+
+/**
+ * Run a collection (or everything) in the named project, or in every project
+ * that has it. One project's problem never hides the others' results.
+ */
+export async function runAcross(
+  ctx: ToolContext,
+  opts: { collectionId?: string; project?: string; env?: string | ((projectId: string) => string | undefined) } = {}
+): Promise<AcrossResult> {
+  const only = opts.project ? ctx.workspace(opts.project).root : undefined;
+  let targets = ctx.projects.filter((p) => (only ? p.root === only : p.hasApilot));
+  const wanted = opts.collectionId?.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (wanted && targets.length > 1) {
+    const known = new Set<string>();
+    const having = targets.filter((p) => {
+      try {
+        const ids = ctx.workspace(p.id).registry().collections.map((c) => c.id);
+        for (const id of ids) known.add(id);
+        return ids.includes(wanted);
+      } catch {
+        return true; // its own error is reported below
+      }
+    });
+    if (!having.length) throw new Error(`Collection "${opts.collectionId}" not found in any project. Available: ${[...known].join(", ") || "none"}.`);
+    targets = having;
+  }
+
+  const out: AcrossResult = { env: "", results: [], passed: 0, failed: 0, breaking: 0, errors: [] };
+  const envs = new Set<string>();
+  for (const project of targets) {
+    try {
+      const env = typeof opts.env === "function" ? opts.env(project.id) : opts.env;
+      const r = await ctx.workspace(project.id).runAll(opts.collectionId, env);
+      if (r.results.length) envs.add(r.env);
+      out.results.push(...r.results.map((x) => ({ ...x, project: project.id })));
+      out.passed += r.passed;
+      out.failed += r.failed;
+      out.breaking += r.breaking;
+    } catch (err) {
+      if (targets.length === 1) throw err;
+      out.errors.push({ project: project.id, error: err instanceof Error ? err.message : String(err) });
+      out.failed++;
+    }
+  }
+  out.env = [...envs].join(", ");
+  return out;
 }
 
 // ---------------------------------------------------------------------------

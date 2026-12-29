@@ -36,6 +36,15 @@ export interface MockHandle {
 }
 
 const PLACEHOLDER = /^(\{\{[^}]*\}\}|:[\w-]+|\{[^}]*\})$/;
+const INSIDE = /\{\{[^}]*\}\}|\{[^}]*\}/;
+
+/** 2 = literal match, 1 = a placeholder inside literal text (`{{name}}.json`), 0 = a whole placeholder, -1 = no match. */
+function segmentScore(pattern: string, value: string): number {
+  if (PLACEHOLDER.test(pattern)) return 0;
+  if (!INSIDE.test(pattern)) return pattern === value ? 2 : -1;
+  const literal = pattern.split(new RegExp(INSIDE.source, "g")).map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^${literal.join(".+")}$`).test(value) ? 1 : -1;
+}
 
 /** `{{baseUrl}}/orders/{{id}}?x=1` → ["orders", "{{id}}"]. A leading host or `{{baseUrl}}` is dropped. */
 export function routeSegments(url: string): string[] {
@@ -55,9 +64,10 @@ export function matchRoute(routes: MockRoute[], method: string, path: string): M
     if (route.method !== method.toUpperCase() || route.segments.length > parts.length) continue;
     if (!route.segments.length && parts.length) continue; // the root route matches only "/"
     const tail = parts.slice(parts.length - route.segments.length);
-    if (!route.segments.every((s, i) => PLACEHOLDER.test(s) || s === tail[i])) continue;
-    const literals = route.segments.filter((s) => !PLACEHOLDER.test(s)).length;
-    const score = literals * 100 + route.segments.length * 10 - (parts.length - route.segments.length);
+    const matches = route.segments.map((s, i) => segmentScore(s, tail[i]!));
+    if (matches.includes(-1)) continue;
+    const specificity = matches.reduce((sum, n) => sum + n * 50, 0);
+    const score = specificity + route.segments.length * 10 - (parts.length - route.segments.length);
     if (!best || score > best.score) best = { route, score };
   }
   return best?.route;
@@ -78,6 +88,12 @@ export interface MockReply {
   delay: number;
 }
 
+/** `250`, `"250ms"` or `"1.5s"` in milliseconds. */
+function delayMs(value: unknown): number {
+  const m = /^\s*(\d+(?:\.\d+)?)\s*(ms|s)?\s*$/.exec(String(value ?? 0));
+  return m ? Number(m[1]) * (m[2] === "s" ? 1000 : 1) : 0;
+}
+
 /** What to send for an endpoint: its `mock` block over its baseline, or undefined when it has neither. */
 export function mockReply(def: EndpointFile, baseline: SnapshotRedacted | undefined): MockReply | undefined {
   const m = def.mock;
@@ -90,7 +106,7 @@ export function mockReply(def: EndpointFile, baseline: SnapshotRedacted | undefi
     status: m?.status ?? baseline?.status ?? 200,
     headers,
     body: isText ? raw : raw === undefined || raw === null ? "" : JSON.stringify(raw),
-    delay: Math.max(0, m?.delay ?? 0),
+    delay: delayMs(m?.delay),
   };
 }
 
@@ -120,7 +136,8 @@ export async function startMockServer(ws: Workspace, opts: MockOptions = {}): Pr
       if (req.method === "OPTIONS") return send(204, {}, "");
       // Re-read every request: endpoints and baselines change while the server runs.
       const routes = buildRoutes(ws);
-      const route = matchRoute(routes, req.method ?? "GET", path);
+      // HEAD is answered by the GET route (Node sends the headers only).
+      const route = matchRoute(routes, req.method ?? "GET", path) ?? (req.method === "HEAD" ? matchRoute(routes, "GET", path) : undefined);
       const reply = route && mockReply(ws.endpoint(route.id).definition, ws.store.baseline(route.id));
       if (!route || !reply) {
         const hint = route ? `"${route.id}" has no mock and no baseline yet. Run it once, or add a mock: block.` : "No endpoint matches this method and path.";
@@ -131,6 +148,7 @@ export async function startMockServer(ws: Workspace, opts: MockOptions = {}): Pr
       send(500, { "content-type": "application/json" }, JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
     }
   });
+  const routes = buildRoutes(ws); // before listening: a broken project must not leave the port open
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(opts.port ?? 0, host, resolve);
@@ -139,7 +157,7 @@ export async function startMockServer(ws: Workspace, opts: MockOptions = {}): Pr
   return {
     port,
     host,
-    routes: buildRoutes(ws),
+    routes,
     close: () => new Promise((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); }),
   };
 }

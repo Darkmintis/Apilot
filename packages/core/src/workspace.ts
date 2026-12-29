@@ -8,10 +8,11 @@
  * snapshot is written or any result is returned.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
-import { parse as parseYaml, stringify as toYaml } from "yaml";
+import { parse as parseYaml, parseDocument, stringify as toYaml } from "yaml";
 import type {
+  AssertionFailure,
   ApilotProject,
   ApilotSchema,
   DiffResult,
@@ -24,11 +25,10 @@ import type {
   RevisionChange,
   SnapshotMeta,
   SnapshotRedacted,
-  Variable,
 } from "./types.js";
-import { NodeFileResolver, Registry, parseEndpointFile, parseEnvironmentFile } from "./file-format.js";
+import { NodeFileResolver, Registry, parseEndpointFile, parseEnvironmentFile, readYaml } from "./file-format.js";
 import { interpolate, referencedVars, VariableError } from "./variables.js";
-import { Redactor } from "./redaction.js";
+import { Redactor, isSecretVariable } from "./redaction.js";
 import { RequestRunner } from "./runner.js";
 import { SnapshotStore } from "./snapshots.js";
 import { Differ } from "./differ.js";
@@ -55,6 +55,8 @@ export interface WorkspaceOptions {
   secrets?: SecretProvider;
   timeout?: number;
   retention?: number;
+  /** replaces environment variables for every run, e.g. `baseUrl` of a preview deployment */
+  variables?: Record<string, string>;
 }
 
 export interface EndpointInput extends EndpointFile {
@@ -97,6 +99,7 @@ export interface RunAllItem {
   error?: string;
   /** not run (e.g. a needed secret has no value) - never counted as a failure */
   skipped?: boolean;
+  failures?: AssertionFailure[];
 }
 
 export interface RunAllResult {
@@ -117,10 +120,16 @@ export interface ImpactMatch {
 const CODE_EXT = /\.(dart|ts|tsx|js|jsx|mjs|kt|swift|java|vue|svelte)$/;
 const SKIP_DIRS = new Set(["node_modules", ".git", ".dart_tool", "build", "dist", "out", ".next", "Pods", ".gradle", ".apilot", "coverage"]);
 
+/** `baseUrl` of the starter project, until the developer points it at their own API. */
+export const SAMPLE_BASE_URL = "https://jsonplaceholder.typicode.com";
+
 export class Workspace {
   readonly apilotDir: string;
   readonly store: SnapshotStore;
   private readonly secrets: SecretProvider;
+  private readonly overrides: Record<string, string>;
+  /** captured variables (`env:name`) that must be redacted when reused */
+  private readonly sensitive = new Set<string>();
   private readonly runner: RequestRunner;
   private readonly differ = new Differ();
   /** values captured by `after` steps, per environment - memory only, never written */
@@ -129,8 +138,14 @@ export class Workspace {
   constructor(readonly root: string, opts: WorkspaceOptions = {}) {
     this.apilotDir = join(root, ".apilot");
     this.secrets = opts.secrets ?? envSecrets;
+    this.overrides = opts.variables ?? {};
     this.runner = new RequestRunner({ timeout: opts.timeout });
     this.store = new SnapshotStore(this.apilotDir, opts.retention ?? 20);
+  }
+
+  /** The stored value of a secret, if this provider can read one. */
+  secretValue(env: string, name: string): Promise<string | undefined> {
+    return Promise.resolve(this.secrets.get(env, name));
   }
 
   // -------------------------------------------------------------------------
@@ -151,7 +166,7 @@ export class Workspace {
     };
     w("apilot.yaml", toYaml({ name, defaultEnvironment: "dev", codegen: { dart: { enabled: true, output: "lib/api" }, typescript: { enabled: false, output: "src/api" } } }));
     w(".gitignore", "# local-only Apilot state (never commit)\n.local/\n");
-    w("environments/dev.yaml", toYaml({ name: "dev", variables: { baseUrl: { type: "text", value: "https://jsonplaceholder.typicode.com" }, authToken: { type: "secret" } } }));
+    w("environments/dev.yaml", toYaml({ name: "dev", variables: { baseUrl: { type: "text", value: SAMPLE_BASE_URL }, authToken: { type: "secret" } } }));
     w("collections/example/get-todo.yaml", toYaml({ name: "Get todo", method: "GET", url: "{{baseUrl}}/todos/1", headers: { Accept: "application/json" }, expect: { status: 200 } }));
   }
 
@@ -189,22 +204,63 @@ export class Workspace {
     } else {
       const coll = (collection ?? "default").split("/").map(slugify).filter(Boolean).join("/") || "default";
       const base = slugify(def.name) || "endpoint";
+      const taken = (slug: string) => ["yaml", "yml"].some((ext) => existsSync(join(this.apilotDir, "collections", coll, `${slug}.${ext}`)));
       let slug = base;
-      for (let n = 2; existsSync(join(this.apilotDir, "collections", coll, `${slug}.yaml`)); n++) slug = `${base}-${n}`;
+      for (let n = 2; taken(slug); n++) slug = `${base}-${n}`;
       file = `.apilot/collections/${coll}/${slug}.yaml`;
       endpointId = `${coll}.${slug}`;
     }
 
     const clean = normalizeEndpoint(def);
-    const yaml = toYaml(clean, { lineWidth: 0 });
+    const path = join(this.root, file);
+    const yaml = this.mergeYaml(path, clean);
     parseEndpointFile(yaml, file); // validate before touching disk
-    mkdirSync(dirname(join(this.root, file)), { recursive: true });
-    writeFileSync(join(this.root, file), yaml);
+    if (id) this.keepRevision(id); // a hand edit not recorded yet would be overwritten
+    else this.setAside(endpointId);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, yaml);
     return { id: endpointId, file, revision: this.recordRevision(endpointId, label) };
   }
 
   deleteEndpoint(id: string): void {
-    rmSync(join(this.root, this.entry(id).file));
+    const { file } = this.entry(id);
+    this.keepRevision(id);
+    rmSync(join(this.root, file));
+  }
+
+  /** Record what is on disk, unless it can't be read. */
+  private keepRevision(id: string): void {
+    try {
+      this.recordRevision(id);
+    } catch {
+      /* invalid YAML has nothing to record */
+    }
+  }
+
+  /** A new endpoint must not inherit the responses and baseline of a deleted one with the same id. */
+  private setAside(id: string): void {
+    const dir = join(this.apilotDir, "snapshots", ...id.split("/"));
+    if (!existsSync(dir)) return;
+    const local = join(this.apilotDir, ".local", "old-snapshots");
+    mkdirSync(local, { recursive: true });
+    renameSync(dir, join(local, `${id.replace(/\//g, "_")}-${Date.now()}`));
+  }
+
+  /** The new definition written over the old file, keeping its comments and any keys Apilot doesn't use. */
+  private mergeYaml(path: string, def: EndpointFile): string {
+    if (existsSync(path)) {
+      const doc = parseDocument(readFileSync(path, "utf-8"));
+      const before = doc.errors.length ? undefined : (doc.toJS() as Record<string, unknown> | null);
+      if (before && typeof before === "object") {
+        const next = def as unknown as Record<string, unknown>;
+        for (const key of ENDPOINT_KEYS) {
+          if (next[key] === undefined) doc.delete(key);
+          else if (JSON.stringify(before[key]) !== JSON.stringify(next[key])) doc.set(key, doc.createNode(next[key]));
+        }
+        return doc.toString({ lineWidth: 0 });
+      }
+    }
+    return toYaml(def, { lineWidth: 0 });
   }
 
   // -------------------------------------------------------------------------
@@ -223,7 +279,8 @@ export class Workspace {
 
   environment(name?: string): EnvironmentFile {
     const env = this.envName(name);
-    return parseEnvironmentFile(readFileSync(this.envFile(env), "utf-8"), `${env}.yaml`);
+    // The file name is the identity: a copied file may still carry the old `name:` inside.
+    return { ...parseEnvironmentFile(readFileSync(this.envFile(env), "utf-8"), `${env}.yaml`), name: env };
   }
 
   async variables(envName?: string): Promise<VariableInfo[]> {
@@ -239,30 +296,39 @@ export class Workspace {
 
   /** Declare or update a variable. Secret *values* go to the keychain, never the file. */
   async setVariable(envName: string, name: string, type: "text" | "secret", value?: string): Promise<void> {
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`Invalid variable name "${name}" (letters, digits, underscore).`);
+    if (typeof name !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || name === "__proto__") {
+      throw new Error(`Invalid variable name "${name}" (letters, digits, underscore).`);
+    }
+    if (type !== "text" && type !== "secret") throw new Error(`Variable type must be "text" or "secret", not "${type}".`);
+    if (value !== undefined && typeof value === "object") throw new Error(`The value of "${name}" must be text.`);
     const env = this.environment(envName);
-    env.variables[name] = type === "secret" ? ({ type: "secret" } as Variable) : ({ type: "text", value: value ?? "" } as Variable);
-    this.writeEnv(env);
+    if (type === "text" && env.variables[name]?.type === "secret") {
+      // Writing it as text would put the secret in a committed file.
+      throw new Error(`"${name}" is a secret. Set it as type "secret", or delete the variable first.`);
+    }
+    const next = type === "secret" ? { type } : { type, value: value === undefined ? "" : String(value) };
+    this.editEnv(env.name, (doc) => doc.setIn(["variables", name], doc.createNode(next)));
     if (type === "secret" && value !== undefined) {
       if (!this.secrets.set) throw new Error("Secret values can only be entered in the editor (or via APILOT_SECRET_<name> in CI).");
-      await this.secrets.set(env.name, name, value);
+      await this.secrets.set(env.name, name, String(value));
     }
   }
 
   async deleteVariable(envName: string, name: string): Promise<void> {
     const env = this.environment(envName);
+    if (!Object.prototype.hasOwnProperty.call(env.variables, name)) throw new Error(`Variable "${name}" is not in environment "${env.name}".`);
     const wasSecret = env.variables[name]?.type === "secret";
-    delete env.variables[name];
-    this.writeEnv(env);
+    this.editEnv(env.name, (doc) => doc.deleteIn(["variables", name]));
     if (wasSecret) await this.secrets.delete?.(env.name, name);
   }
 
-  createEnvironment(name: string, copyFrom?: string): void {
+  createEnvironment(name: string, copyFrom?: string): string {
     const slug = slugify(name);
     if (!slug) throw new Error("Environment name is required.");
     if (existsSync(this.envFile(slug))) throw new Error(`Environment "${slug}" already exists.`);
     const variables = copyFrom ? this.environment(copyFrom).variables : {};
     this.writeEnv({ name: slug, variables });
+    return slug;
   }
 
   // -------------------------------------------------------------------------
@@ -271,6 +337,11 @@ export class Workspace {
 
   async run(id: string, envName?: string, retried = false): Promise<RunOutcome> {
     const env = this.envName(envName);
+    const marker = this.store.brokenBaseline(id);
+    if (marker) {
+      // Re-baselining here would silently accept whatever the API returns now.
+      throw new Error(`The baseline marker ${relative(this.root, marker).split(sep).join("/")} points to no saved response (merge conflict?). Fix or delete it.`);
+    }
     const { definition } = this.endpoint(id);
     const def = this.withFolderDefaults(id, definition);
     const revision = this.recordRevision(id);
@@ -288,7 +359,15 @@ export class Workspace {
       throw err;
     }
 
-    const raw = await this.runner.run(request, id, def.expect?.status);
+    const authorization = request.headers.Authorization ?? "";
+    if (authorization.startsWith("Basic ")) secretValues["@basic"] = authorization.slice(6);
+    let raw;
+    try {
+      raw = await this.runner.run(request, id, def.expect?.status);
+    } catch (err) {
+      // Network and header errors quote the URL or the header value.
+      throw new Error(new Redactor({ secretValues }).redactMessage((err as Error).message));
+    }
     // Expired token: log in again and retry once. The 401 is not saved.
     if (raw.status === 401 && def.expect?.status !== 401 && login) return this.loginAndRetry(login.id, id, env);
 
@@ -300,8 +379,13 @@ export class Workspace {
         const value = jsonPath(raw.body, path);
         if (value === undefined || value === null) continue;
         state[name] = typeof value === "object" ? JSON.stringify(value) : String(value);
-        const sensitive = envVars[name]?.type === "secret" || new Redactor({ secretValues: {} }).isSensitiveKey(name);
-        if (sensitive) secretValues[name] = state[name]!;
+        // Judge by where the value came from too: `sess` read from `$.access_token` is still a token.
+        const source = path.split(/[.[\]'"]+/).filter(Boolean).pop() ?? "";
+        const sensitive = envVars[name]?.type === "secret" || isSecretVariable(name) || isSecretVariable(source);
+        if (sensitive) {
+          secretValues[name] = state[name]!;
+          this.sensitive.add(`${env}:${name}`);
+        }
         captured[name] = sensitive ? "⟦REDACTED⟧" : state[name]!;
       }
     }
@@ -319,10 +403,14 @@ export class Workspace {
 
   /** Run a collection (or everything) in order, so `after: set` chaining works. */
   async runAll(collectionId?: string, envName?: string): Promise<RunAllResult> {
-    const endpoints = this.registry().endpoints.filter(
-      (e) => !collectionId || e.collectionId === collectionId || e.collectionId.startsWith(`${collectionId}/`)
-    );
-    return this.runMany(endpoints, this.envName(envName), false);
+    const wanted = collectionId?.replace(/\\/g, "/").replace(/\/+$/, "");
+    const reg = this.registry();
+    if (wanted && !reg.collections.some((c) => c.id === wanted)) {
+      throw new Error(`Collection "${collectionId}" not found. Available: ${reg.collections.map((c) => c.id).join(", ") || "none"}.`);
+    }
+    const endpoints = reg.endpoints.filter((e) => !wanted || e.collectionId === wanted || e.collectionId.startsWith(`${wanted}/`));
+    // Nothing to run needs no environment (a project without endpoints may not have it).
+    return this.runMany(endpoints, endpoints.length ? this.envName(envName) : (envName ?? ""), false);
   }
 
   /**
@@ -332,7 +420,12 @@ export class Workspace {
    */
   async runWatched(envName?: string): Promise<RunAllResult> {
     const endpoints = this.registry().endpoints.filter((e) => {
-      const watch = this.endpoint(e.id).definition.watch;
+      let watch: boolean | undefined;
+      try {
+        watch = this.endpoint(e.id).definition.watch;
+      } catch {
+        return true; // reported as a failure by the run
+      }
       return watch ?? (e.method === "GET" || e.method === "HEAD");
     });
     return this.runMany(endpoints, this.envName(envName), true);
@@ -351,7 +444,7 @@ export class Workspace {
           }
         }
         const r = await this.run(ep.id, env);
-        results.push({ ...base, status: r.snapshot.status, timeMs: r.snapshot.timeMs, passed: r.snapshot.passed, breaking: !!r.diff?.breaking, summary: r.diff?.summary });
+        results.push({ ...base, status: r.snapshot.status, timeMs: r.snapshot.timeMs, passed: r.snapshot.passed, breaking: !!r.diff?.breaking, summary: r.diff?.summary, failures: r.snapshot.failures });
       } catch (err) {
         results.push({ ...base, passed: false, breaking: false, error: err instanceof Error ? err.message : String(err) });
       }
@@ -417,7 +510,7 @@ export class Workspace {
   diff(id: string, fromId?: string, toId?: string): DiffResult {
     const list = this.snapshots(id);
     const to = toId ?? list[0]?.id;
-    const from = fromId ?? (list.find((s) => s.baseline && s.id !== to) ?? list.find((s) => s.id !== to))?.id;
+    const from = fromId ?? list.find((s) => s.baseline)?.id ?? list.find((s) => s.id !== to)?.id;
     if (!to || !from) throw new Error(`"${id}" needs at least two snapshots to compare. Run it again after the backend changes.`);
     return this.differ.diff({ endpointId: id, from: this.snapshot(id, from), to: this.snapshot(id, to) });
   }
@@ -531,7 +624,8 @@ export class Workspace {
         }
       }
     };
-    for (const r of roots) walk(join(this.root, r));
+    const all = [...roots].map((r) => r.replace(/\\/g, "/").replace(/\/+$/, ""));
+    for (const r of all.filter((r) => !all.some((o) => o !== r && r.startsWith(`${o}/`)))) walk(join(this.root, r));
     return { fields: [...fields], matches };
   }
 
@@ -542,6 +636,15 @@ export class Workspace {
   private envFile(env: string): string {
     const yml = join(this.apilotDir, "environments", `${env}.yml`);
     return existsSync(yml) ? yml : join(this.apilotDir, "environments", `${env}.yaml`);
+  }
+
+  /** Change one variable in place, so comments and hand formatting survive. */
+  private editEnv(env: string, change: (doc: ReturnType<typeof parseDocument>) => void): void {
+    const file = this.envFile(env);
+    const doc = parseDocument(readFileSync(file, "utf-8"));
+    if (!doc.get("variables")) doc.set("variables", doc.createNode({}));
+    change(doc);
+    writeFileSync(file, doc.toString({ lineWidth: 0 }));
   }
 
   private writeEnv(env: EnvironmentFile): void {
@@ -560,7 +663,7 @@ export class Workspace {
     const chain: FolderFile[] = [];
     for (let i = 3; i <= parts.length; i++) {
       const f = join(this.root, ...parts.slice(0, i), "_folder.yaml");
-      if (existsSync(f)) chain.push((parseYaml(readFileSync(f, "utf-8")) ?? {}) as FolderFile);
+      if (existsSync(f)) chain.push((readYaml(readFileSync(f, "utf-8"), relative(this.root, f).split(sep).join("/")) ?? {}) as FolderFile);
     }
     return chain;
   }
@@ -569,10 +672,13 @@ export class Workspace {
   private withFolderDefaults(id: string, def: EndpointFile): EndpointFile {
     let headers: Record<string, string> = {};
     let auth = undefined as EndpointFile["auth"];
-    for (const folder of this.folderChain(id)) {
+    const chain = this.folderChain(id);
+    for (const folder of chain) {
       headers = { ...headers, ...(folder.headers ?? {}) };
       auth = folder.auth ?? auth;
     }
+    // The login request is what obtains the folder's token, so it can't send it.
+    if (chain.reduce<string | undefined>((acc, f) => f.login ?? acc, undefined) === id) auth = undefined;
     return { ...def, headers: { ...headers, ...(def.headers ?? {}) }, auth: def.auth ?? auth };
   }
 
@@ -592,7 +698,7 @@ export class Workspace {
       const v = vars[name];
       if (v?.type === "text") for (const r of referencedVars(String(v.value ?? ""))) used.add(r);
     }
-    return [...used].filter((n) => vars[n]?.type === "secret" && !this.captured.get(env)?.[n]);
+    return [...used].filter((n) => vars[n]?.type === "secret" && !this.captured.get(env)?.[n] && !Object.hasOwn(this.overrides, n));
   }
 
   private async resolveVariables(env: string, def: EndpointFile, loginProvides: string[] = []): Promise<{ variables: Record<string, string>; secretValues: Record<string, string> }> {
@@ -622,10 +728,15 @@ export class Workspace {
 
     const captured = this.captured.get(env) ?? {};
     const variables: Record<string, string> = { ...secretValues };
-    for (const [name, v] of Object.entries(this.environment(env).variables)) {
+    const declared = this.environment(env).variables;
+    for (const [name, v] of Object.entries(declared)) {
       if (v.type === "text") variables[name] = String(v.value ?? "");
     }
-    Object.assign(variables, captured);
+    Object.assign(variables, captured, this.overrides);
+    // An override of a secret is a secret too: it is masked like the stored one.
+    for (const [name, value] of Object.entries(this.overrides)) {
+      if (declared[name]?.type === "secret" || isSecretVariable(name)) secretValues[name] = value;
+    }
     // Resolve text variables that reference other variables.
     for (const [name, v] of Object.entries(variables)) {
       try {
@@ -635,9 +746,8 @@ export class Workspace {
       }
     }
     // Same rule `run` applies when capturing, so a reused token never reaches a snapshot.
-    const redactor = new Redactor({ secretValues: {} });
     for (const [name, v] of Object.entries(captured)) {
-      if (this.environment(env).variables[name]?.type === "secret" || redactor.isSensitiveKey(name)) secretValues[name] = v;
+      if (this.environment(env).variables[name]?.type === "secret" || this.sensitive.has(`${env}:${name}`)) secretValues[name] = v;
     }
     return { variables, secretValues };
   }
@@ -658,7 +768,9 @@ export function jsonPath(value: unknown, path: string): unknown {
 }
 
 export function slugify(s: string): string {
-  return s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  const slug = s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
+  // Windows reserves these as file names; git cannot add them.
+  return /^(con|prn|aux|nul|com\d|lpt\d)$/.test(slug) ? `${slug}-1` : slug;
 }
 
 function camel(s: string): string {
@@ -668,6 +780,8 @@ function camel(s: string): string {
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+const ENDPOINT_KEYS = ["name", "method", "url", "auth", "query", "headers", "body", "expect", "after", "watch", "mock"];
 
 /** Canonical key order and no empty sections - keeps YAML diffs clean. */
 function normalizeEndpoint(def: EndpointFile): EndpointFile {
