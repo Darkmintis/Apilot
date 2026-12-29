@@ -269,6 +269,9 @@ function clean(d: EndpointFile): EndpointFile {
   if (d.body !== undefined && d.body !== null && d.body !== "") out.body = d.body;
   if (d.expect?.status) out.expect = d.expect;
   if (d.after?.length) out.after = d.after;
+  // No editor for these yet: pass them through, or saving from the panel deletes them.
+  if (d.mock) out.mock = d.mock;
+  if (d.watch !== undefined) out.watch = d.watch;
   return out;
 }
 
