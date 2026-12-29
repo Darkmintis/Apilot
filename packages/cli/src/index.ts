@@ -79,10 +79,10 @@ program
 
 program
   .command("setup-ai")
-  .description("Add Apilot skills for Cursor, Claude Code, and Copilot to this project (the editor extension does this automatically)")
+  .description("Add (or restore) the Apilot skill for AI assistants (the editor extension adds it automatically)")
   .action(action(() => {
     const root = hub.defaultProject().root;
-    const written = writeAiFiles(root);
+    const written = writeAiFiles(root, { restore: true });
     console.log(written.length ? written.map((f) => `✓ ${f}`).join("\n") : "✓ AI skill files already up to date");
     console.log(`\nMCP server (for clients without the extension):\n  command: npx\n  args: ["-y", "@apilot/mcp"]\n  env: { "APILOT_PROJECT_ROOT": "${root}" }`);
   }));

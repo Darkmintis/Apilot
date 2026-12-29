@@ -12,7 +12,7 @@ Keep your API requests and their real responses in your repo, next to the code t
 - **Typed models from real data.** Generate Dart (freezed or plain, plus Dio), TypeScript (zod + fetch), Kotlin (kotlinx + Retrofit), or Swift (Codable). Files you wrote by hand are never overwritten.
 - **Chaining.** Capture `$.data[0].id` from one response and use `{{orderId}}` in the next request.
 - **Import** from cURL, Postman v2, or OpenAPI/Swagger. Credentials in the import become keychain secrets automatically.
-- **Your AI already knows it.** When you open a project, Apilot adds skills for Cursor, Claude Code, and Copilot and registers its MCP server. There is no "connect" step. The AI can do everything the panel can: run endpoints, diff, find impact, generate models, edit requests, and manage versions.
+- **Your AI already knows it.** When you open a project, Apilot adds its skill in `.agents/skills/` (and `.claude/skills/` for Claude Code projects) and registers its MCP server. Delete the skill and it stays deleted. There is no "connect" step. The AI can do everything the panel can: run endpoints, diff, find impact, generate models, edit requests, and manage versions.
 
 ## Secrets stay secret
 

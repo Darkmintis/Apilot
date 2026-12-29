@@ -115,7 +115,7 @@
         "apilot.ai.autoSetup": {
           "type": "boolean",
           "default": true,
-          "description": "Automatically add Apilot skills for Cursor, Claude Code, and Copilot to this project and register the Apilot MCP server with the editor."
+          "description": "Automatically add the Apilot skill for AI assistants to this project (a deleted file stays deleted) and register the Apilot MCP server with the editor."
         },
         "apilot.watch.onOpen": {
           "type": "boolean",

@@ -14,7 +14,7 @@ It is not a Postman replacement. It exists to keep your API contract, its histor
 - **Breaking-change detection.** Removed fields, type changes, new nullability, and dropped enum values are breaking. Added fields are safe.
 - **Codegen.** Dart, TypeScript, Kotlin, Swift. Identical shapes share a class, repeated strings become enums, ISO dates stay dates — and hand-written files are never overwritten.
 - **Chaining, defaults, imports.** Chain values with `after: [{ set: {...} }]`, share headers/auth and run order from `_folder.yaml`, and import from cURL, Postman v2, or OpenAPI.
-- **AI with no setup.** Writes skills for Cursor, Claude, and Copilot and registers its 24-tool MCP server. No connect button.
+- **AI with no setup.** Adds an Apilot skill in `.agents/skills/` (and `.claude/skills/` for Claude Code projects) and registers its 24-tool MCP server. Delete the skill and it stays deleted.
 - **CI.** `apilot check` fails the build on errors or breaking changes.
 
 ## Several projects in one workspace
@@ -115,7 +115,7 @@ apilot history orders.list        # request versions
 apilot codegen orders.list --lang dart
 apilot import openapi spec.yaml
 apilot check --env dev --markdown "$GITHUB_STEP_SUMMARY"
-apilot setup-ai                   # skills for editors without the extension
+apilot setup-ai                   # add or restore the AI skill
 ```
 
 Add `--project <id>` to any command to target one project (for example `apilot run orders.list --project services/api`).
@@ -147,6 +147,7 @@ When the editor is open, the MCP server forwards calls to the extension over a l
   collections/         # endpoint YAML, nested folders, _folder.yaml defaults
   snapshots/           # redacted responses + baseline marker per endpoint
   history/             # request versions (v1, v2, …)
+  ai.json              # which AI skill files Apilot has added
   .local/              # machine-local state, gitignored
 ```
 
@@ -170,9 +171,11 @@ e.g. `code --install-extension apilot-0.3.0.vsix`.
 Once the Marketplace listing is live, `code --install-extension darkmintis.apilot` is the
 shorter path — and publishing to Open VSX would give Cursor the same one-liner.
 
-Commit the generated skill files (`.cursor/skills/apilot/`, `.claude/skills/apilot/`,
-`.github/instructions/apilot.instructions.md`). Every teammate's AI agent then knows how to
-install the extension and set itself up, even if only one developer uses Apilot.
+Commit the generated skill file and `.apilot/ai.json`. Every teammate's AI agent then knows how to
+install the extension and set itself up, even if only one developer uses Apilot. The skill goes in
+`.agents/skills/apilot/` (read by Cursor, Copilot, and Codex), and in `.claude/skills/apilot/` when
+the project uses Claude Code. Delete what you don't want: `ai.json` records what was added, so it is
+not added again. **Apilot: Set Up AI Assistant** (or `apilot setup-ai`) brings it back.
 
 ## Publish npm packages
 

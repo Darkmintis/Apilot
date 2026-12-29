@@ -10,7 +10,7 @@
  * shown, each addressed by its own project id.
  *
  * On open, with no "connect" step:
- *  - AI skills are written to the project (.cursor/skills, .claude/skills, Copilot instructions)
+ *  - the AI skill is added to the project (.agents/skills; .claude/skills for Claude Code)
  *  - the MCP server is registered through the editor's API
  *  - a localhost bridge (random per-session token) lets that MCP server run
  *    requests here, with secrets from the OS keychain
@@ -31,7 +31,7 @@ import {
   type SecretProvider,
 } from "@apilot/core";
 import { callTool } from "@apilot/mcp/tools";
-import { aiFiles, writeAiFiles, MARKER } from "@apilot/skill";
+import { removeAiFiles, writeAiFiles } from "@apilot/skill";
 import { checkAll, onOpen, type WatchHost } from "./watch";
 import { MockController } from "./mock";
 
@@ -313,13 +313,14 @@ class ApilotExtension implements vscode.Disposable {
   private setupAi(manual: boolean): void {
     const root = this.bridgeRoot;
     if (!root) return;
-    const written = writeAiFiles(root);
+    const written = writeAiFiles(root, { restore: manual });
     const how = this.registerMcp();
     if (manual) this.ctx.workspaceState.update("apilot.aiRemoved", undefined);
     if (manual || (written.length && !this.ctx.workspaceState.get("apilot.aiNotified"))) {
       this.ctx.workspaceState.update("apilot.aiNotified", true);
       const mcp = how === "none" ? "MCP needs VS Code 1.101+ or Cursor — skills still work." : `MCP server registered with ${how}.`;
-      vscode.window.showInformationMessage(`Apilot set up your AI assistant: skills added for Cursor, Claude Code, and Copilot. ${mcp}`, "Open Apilot", "Undo").then((pick) => {
+      const added = written.length ? `: added ${written.join(", ")}. Delete it and it stays deleted.` : ".";
+      vscode.window.showInformationMessage(`Apilot set up your AI assistant${added} ${mcp}`, "Open Apilot", "Undo").then((pick) => {
         if (pick === "Open Apilot") this.openPanel();
         if (pick === "Undo") this.removeAi();
       });
@@ -329,14 +330,7 @@ class ApilotExtension implements vscode.Disposable {
   private removeAi(): void {
     const root = this.bridgeRoot;
     if (!root) return;
-    for (const f of aiFiles()) {
-      const full = path.join(root, f.path);
-      try {
-        if (fs.readFileSync(full, "utf-8").includes(MARKER)) fs.rmSync(full);
-      } catch {
-        /* not there */
-      }
-    }
+    removeAiFiles(root);
     this.mcpRegistration?.dispose();
     this.mcpRegistration = undefined;
     this.ctx.workspaceState.update("apilot.aiRemoved", true);
