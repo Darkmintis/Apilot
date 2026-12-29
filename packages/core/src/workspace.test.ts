@@ -232,6 +232,27 @@ describe("Workspace end-to-end", () => {
     expect(logins).toBe(5);
   });
 
+  it("redacts a captured token when a later request reuses it", async () => {
+    const { ws } = makeWorkspace();
+    logins = 0;
+    await ws.setVariable("dev", "baseUrl", "text", baseUrl);
+    await ws.setVariable("dev", "pass", "text", "pw");
+    ws.saveEndpoint({ collection: "c", name: "Login", method: "POST", url: "{{baseUrl}}/login", headers: { "X-Pass": "{{pass}}" }, after: [{ set: { accessToken: "$.token" } }] });
+    ws.saveEndpoint({ collection: "c", name: "Use", method: "POST", url: "{{baseUrl}}/login?t={{accessToken}}", headers: { "X-Ticket": "{{accessToken}}", "X-Pass": "pw" }, body: { ticket: "{{accessToken}}" } });
+    await ws.run("c.login");
+    const { snapshot } = await ws.run("c.use");
+    expect(JSON.stringify(snapshot.request)).not.toContain("login-tok-1");
+  });
+
+  it("names mock and watch changes in the version history", () => {
+    const { ws } = makeWorkspace();
+    const def = { collection: "c", name: "A", method: "GET" as const, url: "{{baseUrl}}/a" };
+    const { id } = ws.saveEndpoint(def);
+    ws.saveEndpoint({ ...def, id, mock: { status: 201 } });
+    ws.saveEndpoint({ ...def, id, mock: { status: 201 }, watch: false });
+    expect(ws.revisions(id).map((r) => r.summary)).toEqual(["added watch", "added mock", "First version"]);
+  });
+
   it("runWatched calls only safe endpoints and skips missing secrets without prompting", async () => {
     const { ws, vault } = makeWorkspace();
     await ws.setVariable("dev", "baseUrl", "text", baseUrl);

@@ -290,7 +290,7 @@ export class Workspace {
 
     const raw = await this.runner.run(request, id, def.expect?.status);
     // Expired token: log in again and retry once. The 401 is not saved.
-    if (raw.status === 401 && login) return this.loginAndRetry(login.id, id, env);
+    if (raw.status === 401 && def.expect?.status !== 401 && login) return this.loginAndRetry(login.id, id, env);
 
     const captured: Record<string, string> = {};
     const envVars = this.environment(env).variables;
@@ -634,8 +634,10 @@ export class Workspace {
         /* reported when the request itself is resolved */
       }
     }
+    // Same rule `run` applies when capturing, so a reused token never reaches a snapshot.
+    const redactor = new Redactor({ secretValues: {} });
     for (const [name, v] of Object.entries(captured)) {
-      if (this.environment(env).variables[name]?.type === "secret") secretValues[name] = v;
+      if (this.environment(env).variables[name]?.type === "secret" || redactor.isSensitiveKey(name)) secretValues[name] = v;
     }
     return { variables, secretValues };
   }
@@ -689,6 +691,8 @@ function flatten(def: EndpointFile): Record<string, string> {
   if (def.body !== undefined && def.body !== null) flat.body = typeof def.body === "string" ? def.body : JSON.stringify(def.body, null, 2);
   if (def.expect?.status !== undefined) flat["expect.status"] = String(def.expect.status);
   if (def.after?.length) flat.after = JSON.stringify(def.after);
+  if (def.mock) flat.mock = JSON.stringify(def.mock);
+  if (def.watch !== undefined) flat.watch = String(def.watch);
   if (def.name) flat.name = def.name;
   return flat;
 }
