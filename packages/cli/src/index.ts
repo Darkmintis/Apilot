@@ -12,7 +12,7 @@ import { Command } from "commander";
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
-import { ProjectHub, Workspace, importSpec, type DiffResult, type ImportSource, type ProjectEntry } from "@apilot/core";
+import { ProjectHub, Workspace, importSpec, referencedVars, runAcross, type AcrossResult, type DiffResult, type ImportSource, type ProjectEntry } from "@apilot/core";
 import { LANGUAGES, generate, writeGenerated } from "@apilot/codegen";
 import { writeAiFiles } from "@apilot/skill";
 
@@ -25,7 +25,8 @@ function findRoot(): string {
   }
 }
 
-const hub = ProjectHub.forRoot(findRoot());
+const root = findRoot();
+let hub = ProjectHub.forRoot(root);
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 const program = new Command();
 
@@ -55,6 +56,53 @@ function initialized(): ProjectEntry[] {
   return hub.projects.filter((p) => p.hasApilot);
 }
 
+const collect = (value: string, all: string[]) => [...all, value];
+const VAR_HELP = "replace a variable for this run, e.g. baseUrl=https://preview.example.com (repeatable)";
+
+/** Every variable name an environment declares or an endpoint uses. */
+function knownVariables(): Set<string> {
+  const names = new Set<string>();
+  const attempt = (read: () => string[]) => {
+    try {
+      for (const n of read()) names.add(n);
+    } catch {
+      /* a broken file is reported when it is run */
+    }
+  };
+  for (const project of initialized()) {
+    const ws = hub.workspace(project.id);
+    const reg = ws.registry();
+    for (const e of reg.environments) attempt(() => Object.keys(ws.environment(e.name).variables));
+    for (const e of reg.endpoints) attempt(() => referencedVars(JSON.stringify(ws.endpoint(e.id).definition)));
+  }
+  return names;
+}
+
+/** `--var name=value` replaces environment variables for this run only. */
+function useVariables(pairs: string[]): void {
+  if (!pairs.length) return;
+  const variables: Record<string, string> = {};
+  const known = knownVariables();
+  for (const pair of pairs) {
+    const eq = pair.indexOf("=");
+    if (eq < 1) throw new Error("--var needs name=value."); // not echoed: it may be a secret
+    const name = pair.slice(0, eq);
+    // A typo would quietly run against the server named in the environment file.
+    if (!known.has(name)) throw new Error(`--var ${name}: nothing uses that variable. Known: ${[...known].join(", ") || "none"}.`);
+    variables[name] = pair.slice(eq + 1);
+  }
+  hub = ProjectHub.forRoot(root, { variables });
+}
+
+/** Run across projects and refuse to call "nothing ran" a success. */
+async function runEverything(collectionId: string | undefined, opts: { env?: string; project?: string }): Promise<AcrossResult> {
+  const r = await runAcross(hub, { collectionId, env: opts.env, project: opts.project });
+  if (!r.results.length && !r.errors.length) throw new Error("No endpoints to run.");
+  return r;
+}
+
+const mark = (x: AcrossResult["results"][number]) => (x.error || !x.passed ? "✗" : x.breaking ? "⚠" : "✓");
+
 function action<A extends unknown[]>(fn: (...args: A) => Promise<void> | void, needsProject = true) {
   return async (...args: A) => {
     try {
@@ -62,7 +110,8 @@ function action<A extends unknown[]>(fn: (...args: A) => Promise<void> | void, n
       await fn(...args);
     } catch (err) {
       console.error(`✗ ${err instanceof Error ? err.message : String(err)}`);
-      process.exit(1);
+      // Not process.exit(): Node on Windows aborts when sockets are still closing.
+      process.exitCode = 1;
     }
   };
 }
@@ -81,10 +130,10 @@ program
   .command("setup-ai")
   .description("Add (or restore) the Apilot skill for AI assistants (the editor extension adds it automatically)")
   .action(action(() => {
-    const root = hub.defaultProject().root;
-    const written = writeAiFiles(root, { restore: true });
+    const projectRoot = hub.defaultProject().root;
+    const written = writeAiFiles(projectRoot, { restore: true });
     console.log(written.length ? written.map((f) => `✓ ${f}`).join("\n") : "✓ AI skill files already up to date");
-    console.log(`\nMCP server (for clients without the extension):\n  command: npx\n  args: ["-y", "@apilot/mcp"]\n  env: { "APILOT_PROJECT_ROOT": "${root}" }`);
+    console.log(`\nMCP server (for clients without the extension):\n  command: npx\n  args: ["-y", "@apilot/mcp"]\n  env: ${JSON.stringify({ APILOT_PROJECT_ROOT: projectRoot })}`);
   }));
 
 program
@@ -108,7 +157,9 @@ program
   .description("Run one endpoint and save the (redacted) response")
   .option("-e, --env <name>", "environment")
   .option("-p, --project <id>", "project id")
-  .action(action(async (id: string, opts: { env?: string; project?: string }) => {
+  .option("--var <name=value>", VAR_HELP, collect, [])
+  .action(action(async (id: string, opts: { env?: string; project?: string; var: string[] }) => {
+    useVariables(opts.var);
     const { ws, endpointId } = endpointOf(id, opts);
     const r = await ws.run(endpointId, opts.env);
     const s = r.snapshot;
@@ -127,24 +178,19 @@ program
   .description("Run every endpoint (or one collection) in order, across every project")
   .option("-e, --env <name>", "environment")
   .option("-p, --project <id>", "only this project")
-  .action(action(async (collectionId: string | undefined, opts: { env?: string; project?: string }) => {
-    const projects = opts.project ? [hub.project(opts.project)] : initialized();
-    let passed = 0;
-    let failed = 0;
-    let breaking = 0;
-    for (const project of projects) {
-      const r = await hub.workspace(project.id).runAll(collectionId, opts.env);
-      for (const x of r.results) {
-        const mark = x.error || !x.passed ? "✗" : x.breaking ? "⚠" : "✓";
-        const label = projects.length > 1 ? `${x.endpointId} [${project.id}]` : x.endpointId;
-        console.log(`  ${mark} ${label.padEnd(40)} ${x.error ?? `${x.status} (${x.timeMs} ms)${x.breaking ? " - breaking changes" : ""}`}`);
-      }
-      passed += r.passed;
-      failed += r.failed;
-      breaking += r.breaking;
+  .option("--var <name=value>", VAR_HELP, collect, [])
+  .action(action(async (collectionId: string | undefined, opts: { env?: string; project?: string; var: string[] }) => {
+    useVariables(opts.var);
+    const r = await runEverything(collectionId, opts);
+    const multi = initialized().length > 1;
+    for (const x of r.results) {
+      const label = multi ? `${x.endpointId} [${x.project}]` : x.endpointId;
+      console.log(`  ${mark(x)} ${label.padEnd(40)} ${x.error ?? `${x.status} (${x.timeMs} ms)${x.breaking ? " - breaking changes" : ""}`}`);
+      for (const f of x.failures ?? []) console.log(`      ${f.message}`);
     }
-    console.log(`\n${passed} passed, ${failed} failed, ${breaking} with breaking changes`);
-    if (failed || breaking) process.exitCode = 1;
+    for (const e of r.errors) console.log(`  ✗ ${e.project}: ${e.error}`);
+    console.log(`\n${r.passed} passed, ${r.failed} failed, ${r.breaking} with breaking changes`);
+    if (r.failed || r.breaking) process.exitCode = 1;
   }));
 
 program
@@ -193,7 +239,9 @@ program
   .option("-p, --project <id>", "project id")
   .action(action((id: string, opts: { lang: string; out?: string; flavor?: string; project?: string }) => {
     const { ws, endpointId } = endpointOf(id, opts);
-    const r = writeGenerated(ws.root, generate(ws, endpointId, opts.lang, { outDir: opts.out, flavor: opts.flavor }));
+    // A folder typed with --out may be anywhere; one from apilot.yaml stays in the repo.
+    const files = generate(ws, endpointId, opts.lang, { outDir: opts.out, flavor: opts.flavor });
+    const r = writeGenerated(ws.root, files, { allowOutside: opts.out !== undefined });
     for (const f of r.written) console.log(`✓ wrote ${f}`);
     for (const f of r.unchanged) console.log(`· unchanged ${f}`);
     for (const f of r.skipped) console.log(`⚠ skipped ${f} (hand-written file - no Apilot header)`);
@@ -219,27 +267,27 @@ program
   .description("CI: run everything; fail on errors or breaking changes vs baseline")
   .option("-e, --env <name>", "environment")
   .option("-p, --project <id>", "only this project")
+  .option("--var <name=value>", VAR_HELP, collect, [])
   .option("--markdown <file>", "also write a Markdown summary (e.g. $GITHUB_STEP_SUMMARY)")
-  .action(action(async (opts: { env?: string; project?: string; markdown?: string }) => {
-    const projects = opts.project ? [hub.project(opts.project)] : initialized();
+  .action(action(async (opts: { env?: string; project?: string; markdown?: string; var: string[] }) => {
+    useVariables(opts.var);
+    const r = await runEverything(undefined, opts);
+    const cell = (text: string) => text.replace(/\s*\r?\n\s*/g, " ").replace(/\|/g, "\\|");
     const rows: string[] = [];
-    let passed = 0;
-    let failed = 0;
-    let breaking = 0;
-    for (const project of projects) {
-      const r = await hub.workspace(project.id).runAll(undefined, opts.env);
-      for (const x of r.results) {
-        const mark = x.error || !x.passed ? "✗" : x.breaking ? "⚠" : "✓";
-        console.log(`  ${mark} ${x.endpointId} ${x.error ?? x.status}`);
-        rows.push(`| ${mark} | \`${x.endpointId}\` | ${project.id} | ${x.error ? `error: ${x.error.replace(/\|/g, "\\|")}` : x.status} | ${x.summary ? `${x.summary.breaking} breaking, ${x.summary.warning} warning` : "-"} |`);
-        if (x.breaking) printDiff(hub.workspace(project.id).diff(x.endpointId));
-      }
-      passed += r.passed;
-      failed += r.failed;
-      breaking += r.breaking;
+    for (const x of r.results) {
+      const failures = (x.failures ?? []).map((f) => f.message);
+      console.log(`  ${mark(x)} ${x.endpointId} ${x.error ?? x.status}`);
+      for (const f of failures) console.log(`      ${f}`);
+      const status = x.error ? `error: ${x.error}` : failures.length ? `${x.status}: ${failures.join("; ")}` : String(x.status);
+      rows.push(`| ${mark(x)} | \`${x.endpointId}\` | ${x.project} | ${cell(status)} | ${x.summary ? `${x.summary.breaking} breaking, ${x.summary.warning} warning` : "-"} |`);
+      if (x.breaking) printDiff(hub.workspace(x.project).diff(x.endpointId));
     }
-    const ok = failed === 0 && breaking === 0;
-    const md = `## Apilot check - ${ok ? "✅ passed" : "❌ failed"}\n\n${passed} passed · ${failed} failed · ${breaking} breaking\n\n| | Endpoint | Project | Status | Changes vs baseline |\n|---|---|---|---|---|\n${rows.join("\n")}\n`;
+    for (const e of r.errors) {
+      console.log(`  ✗ ${e.project}: ${e.error}`);
+      rows.push(`| ✗ | - | ${e.project} | ${cell(`error: ${e.error}`)} | - |`);
+    }
+    const ok = r.failed === 0 && r.breaking === 0;
+    const md = `## Apilot check - ${ok ? "✅ passed" : "❌ failed"}\n\n${r.passed} passed · ${r.failed} failed · ${r.breaking} breaking\n\n| | Endpoint | Project | Status | Changes vs baseline |\n|---|---|---|---|---|\n${rows.join("\n")}\n`;
     if (opts.markdown) (existsSync(opts.markdown) ? appendFileSync : writeFileSync)(opts.markdown, md);
     console.log(ok ? "\n✅ All checks passed." : "\n❌ Checks failed - errors or breaking changes detected.");
     if (!ok) process.exitCode = 1;
