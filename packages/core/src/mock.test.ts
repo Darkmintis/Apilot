@@ -30,6 +30,22 @@ describe("mock server", () => {
     handle = undefined;
   });
 
+  it("answers 500 for a bad mock block and lets headers override case-insensitively", async () => {
+    const ws = new Workspace(mkdtempSync(join(tmpdir(), "apilot-mock-")));
+    ws.init("t");
+    ws.saveEndpoint({ collection: "c", name: "Status", method: "GET", url: "{{baseUrl}}/status", mock: { status: 2000 } });
+    ws.saveEndpoint({ collection: "c", name: "Header", method: "GET", url: "{{baseUrl}}/header", mock: { headers: { "x-note": "\u0928" } } });
+    ws.saveEndpoint({ collection: "c", name: "Csv", method: "GET", url: "{{baseUrl}}/csv", mock: { headers: { "Content-Type": "text/csv" }, body: "a,b" } });
+    handle = await startMockServer(ws, { host: "127.0.0.1" });
+    const get = (p: string) => fetch(`http://127.0.0.1:${handle!.port}/${p}`, { signal: AbortSignal.timeout(2000) });
+    for (const p of ["status", "header"]) {
+      const res = await get(p);
+      expect(res.status).toBe(500);
+      expect(((await res.json()) as { error: string }).error).toContain("invalid mock: block");
+    }
+    expect((await get("csv")).headers.get("content-type")).toBe("text/csv");
+  });
+
   it("serves a mock block, then a baseline, and explains what is missing", async () => {
     const ws = new Workspace(mkdtempSync(join(tmpdir(), "apilot-mock-")));
     ws.init("t");

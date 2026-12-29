@@ -85,7 +85,7 @@ export function mockReply(def: EndpointFile, baseline: SnapshotRedacted | undefi
   const raw = m?.body !== undefined ? m.body : baseline?.body;
   const isText = typeof raw === "string";
   const headers: Record<string, string> = isText ? { "content-type": baseline?.headers["content-type"] ?? "text/plain" } : { "content-type": "application/json" };
-  Object.assign(headers, m?.headers);
+  for (const [name, value] of Object.entries(m?.headers ?? {})) headers[name.toLowerCase()] = String(value);
   return {
     status: m?.status ?? baseline?.status ?? 200,
     headers,
@@ -105,7 +105,14 @@ export async function startMockServer(ws: Workspace, opts: MockOptions = {}): Pr
     const log = (status: number, endpointId?: string) => opts.onRequest?.({ method: req.method ?? "GET", path, status, endpointId });
     const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
     const send = (status: number, headers: Record<string, string>, body: string, id?: string) => {
-      res.writeHead(status, { ...cors, ...headers });
+      try {
+        res.writeHead(status, { ...cors, ...headers });
+      } catch (err) {
+        // A typo in a mock: block (status or header) must not crash the host.
+        status = 500;
+        body = JSON.stringify({ error: `apilot-mock: invalid mock: block in "${id}": ${err instanceof Error ? err.message : String(err)}` });
+        res.writeHead(status, { ...cors, "content-type": "application/json" });
+      }
       res.end(body);
       log(status, id);
     };
