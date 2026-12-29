@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SchemaBuilder } from "@apilot/core";
@@ -48,7 +48,7 @@ describe("collectModels", () => {
     const post = models.find((m) => m.name === "Post")!;
     const f = Object.fromEntries(post.fields.map((x) => [x.key, x.type]));
     expect(f.created_at).toEqual({ k: "date" });
-    expect(f.due).toEqual({ k: "date" });
+    expect(f.due).toEqual({ k: "string" }); // date-only: a DateTime would send it back with a time
     expect(f.editor).toEqual({ k: "model", name: "Author" });
     expect(f.by_id).toMatchObject({ k: "map", of: { k: "model" } });
     expect(f.status).toEqual({ k: "enum", name: "Status" });
@@ -291,5 +291,210 @@ describe("edge cases", () => {
     const ktOut = render({ ...spec, id: "test.fields", url: "{{baseUrl}}/test", schema: s }, "kotlin");
     expect(ktOut).toContain("val snakeCase:");
     expect(ktOut).toContain('val kebabCase');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Regressions found before the 0.3.x release
+// ---------------------------------------------------------------------------
+
+const specFor = (samples: unknown[], extra: Partial<EndpointSpec> = {}): EndpointSpec => ({
+  id: "users.get", name: "Get user", method: "GET", url: "{{baseUrl}}/users", schema: new SchemaBuilder().infer(samples), ...extra,
+});
+const out = (samples: unknown[], language: Parameters<typeof render>[1], extra: Partial<EndpointSpec> = {}, flavor?: string) =>
+  render(specFor(samples, extra), language, { flavor });
+
+describe("nulls", () => {
+  const items = [{ tags: ["a", null], byId: { "1": { n: 1 }, "2": null } }];
+
+  it("keeps null list items and map values nullable in every language", () => {
+    expect(out(items, "dart")).toContain("required List<String?> tags,");
+    expect(out(items, "dart", {}, "plain")).toContain("Map<String, ByIdValue?>");
+    expect(out(items, "typescript")).toContain("tags: z.array(z.string().nullable()),");
+    expect(out(items, "kotlin")).toContain("val tags: List<String?>,");
+    expect(out(items, "swift")).toContain("let tags: [String?]");
+  });
+
+  it("returns a nullable root when a sample was null", () => {
+    const samples = [null, { id: 1 }];
+    expect(out(samples, "dart")).toContain("Future<UsersGet?> call({");
+    expect(out(samples, "dart")).toContain("return response.data == null ? null : UsersGet.fromJson(");
+    expect(out(samples, "typescript")).toContain("Promise<UsersGet | null>");
+    expect(out(samples, "typescript")).toContain("return UsersGetSchema.nullable().parse(await res.json());");
+    expect(out(samples, "kotlin")).toContain("): UsersGet?");
+    expect(out(samples, "swift")).toContain("async throws -> UsersGet?");
+    expect(out([[{ id: 1 }, null]], "dart")).toContain("Future<List<User?>> call({");
+  });
+});
+
+describe("inferred types", () => {
+  const people = ["Alice", "Alice", "Alice", "Alicia"].map((first_name) => ({ first_name }));
+
+  it("does not turn free text into an enum", () => {
+    expect(out(people, "dart")).not.toContain("enum ");
+    const cities = ["New York", "New York", "Oslo", "Oslo"].map((place) => ({ place }));
+    expect(out(cities, "dart")).not.toContain("enum ");
+    const states = ["ACTIVE", "ACTIVE", "inReview", "inReview"].map((state) => ({ state }));
+    expect(out(states, "dart")).toContain("enum State {");
+  });
+
+  it("keeps date-only values as strings and date-times as dates", () => {
+    const dart = out([{ birthday: "2024-06-01", at: "2024-06-01T10:00:00Z" }], "dart");
+    expect(dart).toContain("required String birthday,");
+    expect(dart).toContain("required DateTime at,");
+  });
+
+  it("fails on a decimal where only whole numbers were seen, instead of truncating", () => {
+    const samples = [{ price: 10, parts: [1] }];
+    expect(out(samples, "dart", {}, "plain")).toContain("price: _whole(json['price']),");
+    const freezed = out(samples, "dart");
+    expect(freezed).toContain("class _Whole$Converter implements JsonConverter<int, num>");
+    expect(freezed).toContain("  @_Whole$Converter()\n  const factory UsersGet({");
+    expect(out([{ name: "x" }], "dart")).not.toContain("_whole");
+  });
+});
+
+describe("names that would not compile", () => {
+  it("prefixes type names that start with a digit", () => {
+    const samples = [{ "2fa": { on: true }, byId: { "17": { n: 1 } } }];
+    for (const language of LANGUAGES) {
+      expect(out(samples, language)).not.toMatch(/(class|struct|enum|interface) \d/);
+    }
+    expect(out(samples, "dart")).toContain("abstract class N2fa ");
+    expect(render(specFor([{ ok: true }], { id: "2fa.verify" }), "dart")).toContain("class N2faVerifyApi");
+  });
+
+  it("renames classes that would shadow built-in or imported types", () => {
+    const samples = [{ options: { a: 1 }, map: { b: 1 }, string: { c: 1 }, date_time: { d: 1 } }];
+    const dart = out(samples, "dart");
+    for (const name of ["Options", "Map", "String", "DateTime"]) expect(dart).not.toContain(`abstract class ${name} `);
+    expect(dart).toContain("abstract class UsersGetOptions ");
+    expect(out([{ record: { a: 1 }, promise: { b: 1 } }], "typescript")).not.toMatch(/type (Record|Promise) =/);
+    expect(out([{ list: { a: 1 }, body: { b: 1 } }], "kotlin", { method: "POST" })).not.toMatch(/data class (List|Body)\(/);
+    expect(out([{ data: { a: 1 } }], "swift", { method: "POST" })).not.toContain("struct Data:");
+    // No conflict, no rename.
+    expect(out([{ data: { a: 1 } }], "swift")).toContain("struct Data:");
+    expect(out([{ options: { a: 1 } }], "typescript")).toContain("export type Options =");
+  });
+
+  it("escapes reserved words per language", () => {
+    const samples = [{ with: 1, assert: 2, int: 3, await: 4, typeof: 5, repeat: 6 }];
+    const dart = out(samples, "dart");
+    for (const name of ["withValue", "assertValue", "intValue", "awaitValue"]) expect(dart).toContain(` ${name},`);
+    expect(dart).toContain("required int repeat,");
+    expect(out(samples, "kotlin")).toContain("val typeofValue:");
+    expect(out(samples, "swift")).toContain("let repeatValue:");
+    const rows = ["with", "from_json", "with", "from_json"].map((kind) => ({ kind }));
+    expect(out(rows, "dart")).toContain("  withValue('with'),");
+    expect(out(rows, "dart")).toContain("  fromJsonValue('from_json'),");
+  });
+
+  it("declares each TypeScript name once for enum roots and roots that contain their own name", () => {
+    const declarations = (code: string) => [...code.matchAll(/^export (?:const|type|interface) (\w+)/gm)].map((m) => `${m[0]}`);
+    for (const code of [
+      out(["ok", "ok", "down", "down"], "typescript"),
+      out([{ settings: { theme: "d" } }], "typescript", { id: "settings" }),
+      out([{ users_get: { a: 1 } }], "typescript"),
+    ]) {
+      const names = declarations(code);
+      expect(names.length).toBe(new Set(names).size);
+      expect(code).not.toMatch(/export const (\w+) = \1;/);
+    }
+  });
+
+  it("escapes newlines, template characters and comment markers", () => {
+    const samples = [{ "a\nb": 1 }];
+    for (const language of ["dart", "kotlin", "swift"] as const) expect(out(samples, language)).toContain("a\\nb");
+    expect(out([{ ok: true }], "kotlin", { url: "{{baseUrl}}/odata/$metadata" })).toContain('@GET("odata/\\$metadata")');
+    const starred = out([{ ok: true }], "typescript", { name: "All */ posts", url: "{{baseUrl}}/users/*/posts" });
+    expect(starred).toContain("/** All * / posts - GET /users/ * /posts */");
+  });
+});
+
+describe("route parameters", () => {
+  const ok = [{ ok: true }];
+
+  it("gives distinct variables distinct arguments", () => {
+    const dart = out(ok, "dart", { url: "{{baseUrl}}/p/{{user_id}}/{{userId}}/{{user_id}}" });
+    expect(dart).toContain("'/p/${userId}/${userId2}/${userId}'");
+  });
+
+  it("does not collide with the arguments the call already has", () => {
+    expect(out(ok, "dart", { method: "POST", url: "{{baseUrl}}/d/{{data}}/{{options}}" })).toContain("'/d/${dataParam}/${optionsParam}'");
+    expect(out(ok, "kotlin", { url: "{{baseUrl}}/s/{{query}}" })).toContain('@Path("queryParam") queryParam: String,');
+    expect(out(ok, "swift", { url: "{{baseUrl}}/s/{{session}}" })).toContain("sessionParam: String");
+  });
+
+  it("treats a scheme, host and port made of variables as the base URL", () => {
+    for (const url of ["{{protocol}}://{{host}}/users", "{{host}}:{{port}}/users", "{{protocol}}://{{host}}:3000/users"]) {
+      const dart = out(ok, "dart", { url });
+      expect(dart).toContain("'/users'");
+      expect(dart).not.toContain("required String");
+    }
+  });
+});
+
+describe("writing files", () => {
+  const file = (path: string, content = render(spec, "dart")) => ({ path, content, language: "dart" as const });
+  const repo = () => {
+    const base = mkdtempSync(join(tmpdir(), "apilot-out-"));
+    const git = join(base, "repo");
+    const root = join(git, "app");
+    mkdirSync(join(git, ".git"), { recursive: true });
+    mkdirSync(root, { recursive: true });
+    mkdirSync(join(base, "outside"));
+    return { base, git, root };
+  };
+
+  it("stays inside the git repository unless a person chose the folder", () => {
+    const { base, git, root } = repo();
+    expect(writeGenerated(root, [file("../shared/a.dart")]).written).toHaveLength(1);
+    expect(existsSync(join(git, "shared/a.dart"))).toBe(true);
+    for (const path of ["../../outside/b.dart", join(base, "outside", "b.dart")]) {
+      expect(() => writeGenerated(root, [file("ok.dart"), file(path)])).toThrow(/outside/);
+    }
+    // All or nothing: the good file of a refused batch was not written either.
+    expect(existsSync(join(root, "ok.dart"))).toBe(false);
+    expect(writeGenerated(root, [file("../../outside/b.dart")], { allowOutside: true }).written).toHaveLength(1);
+    expect(existsSync(join(base, "outside/b.dart"))).toBe(true);
+  });
+
+  it("uses the project root when there is no git repository, and follows links", () => {
+    const base = mkdtempSync(join(tmpdir(), "apilot-nogit-"));
+    const root = join(base, "app");
+    mkdirSync(root);
+    mkdirSync(join(base, "elsewhere"));
+    expect(() => writeGenerated(root, [file("../a.dart")])).toThrow(/outside/);
+    symlinkSync(join(base, "elsewhere"), join(root, "link"), "junction");
+    expect(() => writeGenerated(root, [file("link/a.dart")])).toThrow(/outside/);
+  });
+
+  it("writes to an absolute folder as given", () => {
+    const { root } = repo();
+    const dir = join(root, "abs");
+    expect(writeGenerated(root, [file(join(dir, "a.dart"))]).written).toHaveLength(1);
+    expect(existsSync(join(dir, "a.dart"))).toBe(true);
+  });
+
+  it("does not let one endpoint overwrite another's file", () => {
+    const { root } = repo();
+    const one = render(specFor([{ a: 1 }], { id: "user.profile-get" }), "dart");
+    const two = render(specFor([{ b: 1 }], { id: "user-profile.get" }), "dart");
+    writeGenerated(root, [file("lib/user_profile_get.dart", one)]);
+    expect(() => writeGenerated(root, [file("lib/user_profile_get.dart", two)])).toThrow(/user\.profile-get/);
+    expect(readFileSync(join(root, "lib/user_profile_get.dart"), "utf-8")).toBe(one);
+  });
+
+  it("leaves a hand-written file that only mentions the header alone", () => {
+    const { root } = repo();
+    const mine = "// Do not move this into the GENERATED BY APILOT models.\n";
+    writeFileSync(join(root, "mine.dart"), mine);
+    expect(writeGenerated(root, [file("mine.dart")]).skipped).toEqual(["mine.dart"]);
+    expect(readFileSync(join(root, "mine.dart"), "utf-8")).toBe(mine);
+  });
+
+  it("rejects an unknown Dart flavor", () => {
+    expect(() => render(spec, "dart", { flavor: "plian" })).toThrow(/plian/);
+    expect(() => render(spec, "typescript", { flavor: "plian" })).not.toThrow();
   });
 });
