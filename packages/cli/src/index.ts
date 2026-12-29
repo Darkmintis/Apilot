@@ -11,6 +11,7 @@
 import { Command } from "commander";
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import { ProjectHub, Workspace, importSpec, type DiffResult, type ImportSource, type ProjectEntry } from "@apilot/core";
 import { LANGUAGES, generate, writeGenerated } from "@apilot/codegen";
 import { writeAiFiles } from "@apilot/skill";
@@ -25,9 +26,10 @@ function findRoot(): string {
 }
 
 const hub = ProjectHub.forRoot(findRoot());
+const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 const program = new Command();
 
-program.name("apilot").description("Run, diff, version, and generate code from your API endpoints.").version("0.1.0");
+program.name("apilot").description("Run, diff, version, and generate code from your API endpoints.").version(version);
 
 const icon = (level: string) => (level === "breaking" ? "✗" : level === "warning" ? "⚠" : level === "nonBreaking" ? "+" : "·");
 
