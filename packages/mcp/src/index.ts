@@ -17,6 +17,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { createRequire } from "node:module";
 import { ProjectHub } from "@apilot/core";
 import { TOOLS, callTool } from "./tools.js";
 
@@ -71,7 +72,9 @@ async function viaBridge(name: string, args: Record<string, unknown>): Promise<{
   return { ok: true, result: payload.result };
 }
 
-const server = new Server({ name: "apilot-mcp", version: "0.1.0" }, { capabilities: { tools: {} } });
+// Resolves to the package.json next to dist/, both for @apilot/mcp and for the bundled copy.
+const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
+const server = new Server({ name: "apilot-mcp", version }, { capabilities: { tools: {} } });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS as unknown as { name: string; inputSchema: { type: "object" } }[] }));
 

@@ -35,6 +35,7 @@ pnpm --filter @apilot/core exec vitest run --pool=threads
 pnpm --filter @apilot/codegen exec vitest run --pool=threads
 pnpm --filter @apilot/mcp exec vitest run --pool=threads
 pnpm --filter apilot-webview exec vitest run --pool=threads
+pnpm --filter @apilot/skill exec vitest run --pool=threads
 
 node scripts/verify-mcp.js                       # MCP over stdio
 node scripts/verify-mcp.js packages/extension/dist/mcp.mjs   # the bundled copy
@@ -63,9 +64,10 @@ the editor, `cli` owns CI. Logic in the extension that could live in `core` belo
 ## Versions
 
 All packages share one version and move together: bump every `packages/*/package.json`,
-commit, then tag. The release workflow refuses a tag that does not match
-`packages/extension/package.json`, and builds the `.vsix` from that commit. Do not tag from a
-branch whose CI is red.
+rewrite `RELEASE_NOTES.md` (first line `Apilot <version>`, then a few short bullets), commit,
+then tag. `RELEASE_NOTES.md` becomes the GitHub release text. The release workflow refuses a
+tag that does not match `packages/extension/package.json`, or notes written for another
+version, and builds the `.vsix` from that commit. Do not tag from a branch whose CI is red.
 
 ```bash
 VERSION="$(node -p "require('./packages/extension/package.json').version")"

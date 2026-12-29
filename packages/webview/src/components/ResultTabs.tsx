@@ -274,7 +274,7 @@ export function HistoryTab({ id, project, snapshots, shownId, show }: { id: stri
                   className="icon danger"
                   title="Delete response"
                   aria-label="Delete response"
-                  onClick={async () => (await confirm("Delete this saved response?", "Delete", `${new Date(s.timestamp).toLocaleString()} · ${s.status}`)) && call("tool:delete_snapshot", { endpointId: id, snapshotId: s.id })}
+                  onClick={async () => (await confirm("Delete this saved response?", "Delete", `${new Date(s.timestamp).toLocaleString()} · ${s.status}`)) && call("tool:delete_snapshot", { endpointId: id, project, snapshotId: s.id })}
                 >
                   <Trash2 size={14} />
                 </button>

@@ -49,13 +49,13 @@ suite("Apilot extension", () => {
     }
   });
 
-  test("sets up AI skills without a connect step", async () => {
+  test("adds one shared AI skill without a connect step", async () => {
     const skill = await waitFor(() => {
-      const f = path.join(root(), ".cursor/skills/apilot/SKILL.md");
+      const f = path.join(root(), ".agents/skills/apilot/SKILL.md");
       return fs.existsSync(f) && fs.readFileSync(f, "utf-8");
     });
     assert.match(skill, /^---\nname: apilot\n/);
-    assert.ok(fs.existsSync(path.join(root(), ".claude/skills/apilot/SKILL.md")));
+    for (const other of [".claude", ".cursor", ".github"]) assert.ok(!fs.existsSync(path.join(root(), other)), `${other} should not be created`);
   });
 
   test("bridge runs tools for the MCP server and rejects bad tokens", async () => {

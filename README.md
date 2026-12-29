@@ -14,7 +14,7 @@ It is not a Postman replacement. It exists to keep your API contract, its histor
 - **Breaking-change detection.** Removed fields, type changes, new nullability, and dropped enum values are breaking. Added fields are safe.
 - **Codegen.** Dart, TypeScript, Kotlin, Swift. Identical shapes share a class, repeated strings become enums, ISO dates stay dates — and hand-written files are never overwritten.
 - **Chaining, defaults, imports.** Chain values with `after: [{ set: {...} }]`, share headers/auth and run order from `_folder.yaml`, and import from cURL, Postman v2, or OpenAPI.
-- **AI with no setup.** Writes skills for Cursor, Claude, and Copilot and registers its 24-tool MCP server. No connect button.
+- **AI with no setup.** Adds an Apilot skill in `.agents/skills/` (and `.claude/skills/` for Claude Code projects) and registers its 24-tool MCP server. Delete the skill and it stays deleted.
 - **CI.** `apilot check` fails the build on errors or breaking changes.
 
 ## Several projects in one workspace
@@ -38,6 +38,45 @@ Apilot discovers every `.apilot/apilot.yaml` under the folders you open (4 level
 
 If an id exists in more than one project and no `project` is given, Apilot says so instead of guessing.
 
+
+## Auto-login
+
+Point a folder at a login request and Apilot signs in for you. When a call needs a token that has not been captured yet, or returns `401`, it runs the login once, captures the token, and retries the call once. A failed login stops with a clear error and is not retried.
+
+```yaml
+# .apilot/collections/auth/_folder.yaml  (inherited by sub-folders)
+login: auth.login
+```
+
+The login endpoint captures the token with `after: [{ set: { token: "$.token" } }]` and reads its credentials from secret variables, so nothing is stored in files.
+
+## Daily check
+
+Turn on `apilot.watch.onOpen` (Apilot offers it once) and each project is checked the first time you open it each day. Apilot calls the safe endpoints and alerts you only when a response changed in a way that could break your app, with a **Show Changes** button. Run it any time with **Apilot: Check APIs for Changes**.
+
+- Only `GET`/`HEAD` endpoints run. Add `watch: true` to an endpoint file to include another method, or `watch: false` to leave one out.
+- It never asks for secrets: an endpoint with a missing secret is skipped.
+- It uses the selected environment, and skips one that looks like production unless you set `apilot.watch.environment`.
+- Combined with [auto-login](#auto-login), authenticated endpoints are checked too.
+
+## Mock server
+
+Run **Apilot: Start Mock Server** and your endpoints answer over HTTP on your machine's network address, so a phone or emulator can call them like a real backend, before the backend exists or while it is down. Point your app's base URL at the address shown (an Android emulator uses `10.0.2.2`).
+
+Each endpoint answers with its `mock:` block, else its baseline response:
+
+```yaml
+# .apilot/collections/orders/get.yaml
+url: "{{baseUrl}}/orders/{{id}}"
+mock:
+  status: 200
+  body: { id: 7, total: 12.5 }
+  delay: 300   # ms, optional
+```
+
+Paths match by segment (`{{id}}`, `:id` and `{id}` match anything), so an app whose base URL has a prefix such as `/v1` still matches. Anything else returns a `404` that lists the available routes. Changes to endpoints and baselines apply without a restart. A mock response never touches your snapshots or baselines.
+
+The server is reachable by every device on your network while it runs; set `apilot.mock.lan` to `false` to serve this machine only.
 
 ## Secrets
 
@@ -76,7 +115,7 @@ apilot history orders.list        # request versions
 apilot codegen orders.list --lang dart
 apilot import openapi spec.yaml
 apilot check --env dev --markdown "$GITHUB_STEP_SUMMARY"
-apilot setup-ai                   # skills for editors without the extension
+apilot setup-ai                   # add or restore the AI skill
 ```
 
 Add `--project <id>` to any command to target one project (for example `apilot run orders.list --project services/api`).
@@ -108,6 +147,7 @@ When the editor is open, the MCP server forwards calls to the extension over a l
   collections/         # endpoint YAML, nested folders, _folder.yaml defaults
   snapshots/           # redacted responses + baseline marker per endpoint
   history/             # request versions (v1, v2, …)
+  ai.json              # which AI skill files Apilot has added
   .local/              # machine-local state, gitignored
 ```
 
@@ -126,14 +166,16 @@ code --install-extension ./apilot-*.vsix --force
 ```
 
 Without the GitHub CLI, grab the `.vsix` from the release page and pass the exact file name,
-e.g. `code --install-extension apilot-0.2.0.vsix`.
+e.g. `code --install-extension apilot-0.3.0.vsix`.
 
 Once the Marketplace listing is live, `code --install-extension darkmintis.apilot` is the
 shorter path — and publishing to Open VSX would give Cursor the same one-liner.
 
-Commit the generated skill files (`.cursor/skills/apilot/`, `.claude/skills/apilot/`,
-`.github/instructions/apilot.instructions.md`). Every teammate's AI agent then knows how to
-install the extension and set itself up, even if only one developer uses Apilot.
+Commit the generated skill file and `.apilot/ai.json`. Every teammate's AI agent then knows how to
+install the extension and set itself up, even if only one developer uses Apilot. The skill goes in
+`.agents/skills/apilot/` (read by Cursor, Copilot, and Codex), and in `.claude/skills/apilot/` when
+the project uses Claude Code. Delete what you don't want: `ai.json` records what was added, so it is
+not added again. **Apilot: Set Up AI Assistant** (or `apilot setup-ai`) brings it back.
 
 ## Publish npm packages
 

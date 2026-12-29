@@ -10,7 +10,7 @@
  * shown, each addressed by its own project id.
  *
  * On open, with no "connect" step:
- *  - AI skills are written to the project (.cursor/skills, .claude/skills, Copilot instructions)
+ *  - the AI skill is added to the project (.agents/skills; .claude/skills for Claude Code)
  *  - the MCP server is registered through the editor's API
  *  - a localhost bridge (random per-session token) lets that MCP server run
  *    requests here, with secrets from the OS keychain
@@ -31,7 +31,9 @@ import {
   type SecretProvider,
 } from "@apilot/core";
 import { callTool } from "@apilot/mcp/tools";
-import { aiFiles, writeAiFiles, MARKER } from "@apilot/skill";
+import { removeAiFiles, writeAiFiles } from "@apilot/skill";
+import { checkAll, onOpen, type WatchHost } from "./watch";
+import { MockController } from "./mock";
 
 let ext: ApilotExtension | undefined;
 
@@ -105,6 +107,7 @@ class ApilotExtension implements vscode.Disposable {
   private bridge: http.Server | undefined;
   private mcpRegistration: vscode.Disposable | undefined;
   private readonly tree = new EndpointTree(this);
+  private readonly mock: MockController;
   private readonly disposables: vscode.Disposable[] = [];
   private refreshTimer: NodeJS.Timeout | undefined;
   /** When the project list was last re-scanned (see `rediscover`). */
@@ -116,6 +119,7 @@ class ApilotExtension implements vscode.Disposable {
       makeWorkspace: (root) =>
         new Workspace(root, { secrets: new KeychainSecrets(ctx.secrets, root), timeout: this.config<number>("timeout") }),
     });
+    this.mock = new MockController(this.hub);
     this.rediscover();
     this.watchProjects();
 
@@ -130,6 +134,9 @@ class ApilotExtension implements vscode.Disposable {
 
     this.disposables.push(
       treeView,
+      this.mock,
+      cmd("apilot.mock.start", () => this.startMock()),
+      cmd("apilot.mock.stop", () => this.mock.stop()),
       cmd("apilot.open", (arg?: string | EndpointItem) => {
         if (arg && typeof arg === "object") return this.openPanel({ endpointId: arg.endpointId, project: arg.project.id });
         if (typeof arg === "string") return this.openPanel({ endpointId: arg });
@@ -146,6 +153,7 @@ class ApilotExtension implements vscode.Disposable {
         this.rediscover(true);
         this.refresh();
       }),
+      cmd("apilot.checkChanges", () => checkAll(this.watchHost(), true)),
       cmd("apilot.setupAi", () => this.setupAi(true)),
       cmd("apilot.removeAi", () => this.removeAi()),
       vscode.workspace.onDidSaveTextDocument((doc) => this.onSave(doc)),
@@ -258,7 +266,25 @@ class ApilotExtension implements vscode.Disposable {
     ensureLocalIgnored(this.bridgeRoot);
     for (const p of this.hub.projects) if (p.hasApilot) ensureLocalIgnored(p.root);
     this.startBridge().catch((err) => console.error("[apilot] bridge failed", err));
+    onOpen(this.watchHost()).catch((err) => console.error("[apilot] daily check failed", err));
     if (this.config<boolean>("ai.autoSetup") !== false && !this.ctx.workspaceState.get("apilot.aiRemoved")) this.setupAi(false);
+  }
+
+  private watchHost(): WatchHost {
+    return {
+      hub: this.hub,
+      state: this.ctx.workspaceState,
+      envFor: (id) => this.envFor(id),
+      show: (project, endpointId) => this.openPanel({ endpointId, project, tab: "changes" }),
+      refresh: () => this.scheduleRefresh(),
+    };
+  }
+
+  private async startMock(): Promise<void> {
+    const projects = this.hub.projects.filter((p) => p.hasApilot);
+    if (!projects.length) throw new Error("No Apilot project found. Run “Apilot: Initialize Project” first.");
+    const picked = projects.length === 1 ? projects[0]! : (await vscode.window.showQuickPick(projects.map((p) => ({ label: p.name, description: p.id, p })), { title: "Mock which project?" }))?.p;
+    if (picked) await this.mock.start(picked);
   }
 
   private async init(projectId?: string): Promise<void> {
@@ -287,13 +313,14 @@ class ApilotExtension implements vscode.Disposable {
   private setupAi(manual: boolean): void {
     const root = this.bridgeRoot;
     if (!root) return;
-    const written = writeAiFiles(root);
+    const written = writeAiFiles(root, { restore: manual });
     const how = this.registerMcp();
     if (manual) this.ctx.workspaceState.update("apilot.aiRemoved", undefined);
     if (manual || (written.length && !this.ctx.workspaceState.get("apilot.aiNotified"))) {
       this.ctx.workspaceState.update("apilot.aiNotified", true);
       const mcp = how === "none" ? "MCP needs VS Code 1.101+ or Cursor — skills still work." : `MCP server registered with ${how}.`;
-      vscode.window.showInformationMessage(`Apilot set up your AI assistant: skills added for Cursor, Claude Code, and Copilot. ${mcp}`, "Open Apilot", "Undo").then((pick) => {
+      const added = written.length ? `: added ${written.join(", ")}. Delete it and it stays deleted.` : ".";
+      vscode.window.showInformationMessage(`Apilot set up your AI assistant${added} ${mcp}`, "Open Apilot", "Undo").then((pick) => {
         if (pick === "Open Apilot") this.openPanel();
         if (pick === "Undo") this.removeAi();
       });
@@ -303,14 +330,7 @@ class ApilotExtension implements vscode.Disposable {
   private removeAi(): void {
     const root = this.bridgeRoot;
     if (!root) return;
-    for (const f of aiFiles()) {
-      const full = path.join(root, f.path);
-      try {
-        if (fs.readFileSync(full, "utf-8").includes(MARKER)) fs.rmSync(full);
-      } catch {
-        /* not there */
-      }
-    }
+    removeAiFiles(root);
     this.mcpRegistration?.dispose();
     this.mcpRegistration = undefined;
     this.ctx.workspaceState.update("apilot.aiRemoved", true);

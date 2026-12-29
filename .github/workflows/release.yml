@@ -3,6 +3,7 @@ name: Release
 # Push a version tag to build the .vsix and publish a GitHub Release.
 #   git tag v0.1.0 && git push origin v0.1.0
 # Tag must match packages/extension/package.json "version".
+# The release body is RELEASE_NOTES.md; its first line must be "Apilot <version>".
 
 on:
   push:
@@ -30,12 +31,16 @@ jobs:
           node-version: 24
           cache: pnpm
 
-      - name: Check tag matches extension version
+      - name: Check tag and release notes match the extension version
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           PKG="$(node -p "require('./packages/extension/package.json').version")"
           if [ "$TAG" != "$PKG" ]; then
             echo "::error::Tag v$TAG does not match packages/extension/package.json version $PKG"
+            exit 1
+          fi
+          if [ "$(head -n 1 RELEASE_NOTES.md | tr -d '\r')" != "Apilot $PKG" ]; then
+            echo "::error::RELEASE_NOTES.md is not for this version: its first line must be \"Apilot $PKG\""
             exit 1
           fi
           echo "Releasing Apilot v$PKG"
@@ -71,5 +76,5 @@ jobs:
           test -f "$VSIX"
           gh release create "v${VERSION}" "$VSIX" \
             --title "Apilot v${VERSION}" \
-            --generate-notes \
+            --notes-file RELEASE_NOTES.md \
             --verify-tag

@@ -1,15 +1,23 @@
 /**
  * AI instructions for Apilot projects.
  *
- * One source, written into each assistant's project-level location so it is
- * picked up automatically — no "connect" step:
- *  - Cursor:      .cursor/skills/apilot/SKILL.md
- *  - Claude Code: .claude/skills/apilot/SKILL.md
- *  - Copilot:     .github/instructions/apilot.instructions.md
+ * One skill, kept where the project's assistants look for it:
+ *  - .agents/skills/apilot/SKILL.md  the shared location (Cursor, Copilot, Codex)
+ *  - .claude/skills/apilot/SKILL.md  only for projects that use Claude Code, which does not read .agents/
+ *
+ * Each file is added once. `.apilot/ai.json` (committed) remembers that, so a
+ * file a developer deletes stays deleted, for the whole team.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+
+export const SHARED_SKILL = ".agents/skills/apilot/SKILL.md";
+export const CLAUDE_SKILL = ".claude/skills/apilot/SKILL.md";
+/** Written by 0.2.0 and earlier: refreshed while present, never created again. */
+const CURSOR_SKILL = ".cursor/skills/apilot/SKILL.md";
+const COPILOT_RULE = ".github/instructions/apilot.instructions.md";
+const RECORD = ".apilot/ai.json";
 
 export const SKILL_DESCRIPTION =
   "Work with this project's HTTP APIs through Apilot: run real requests, read real responses, detect breaking changes, and generate typed models. Use whenever writing, fixing, or reviewing code that calls a backend API, or when the user mentions endpoints, API responses, models, or .apilot/.";
@@ -52,6 +60,14 @@ Every endpoint tool takes an optional \`project\`:
   \`list_revisions\`, \`diff_revisions\`, \`restore_revision\`. Pass \`label\` to describe the change.
 - \`import_spec\` accepts a cURL command, Postman collection, or OpenAPI document.
 - Chain values between requests with \`after: [{ set: { orderId: "$.data[0].id" } }]\`.
+
+## Auto-login, mocks, and the daily check
+These are YAML-only, so edit the file:
+- \`login: <endpointId>\` in a \`_folder.yaml\` signs in when a token is missing or a call returns 401.
+- \`mock:\` (\`status\`, \`headers\`, \`body\`, \`delay\`) is what the editor's mock server answers with;
+  without it the baseline response is used.
+- \`watch: false\` leaves an endpoint out of the daily check, \`watch: true\` adds a non-GET one.
+  Only add calls that are safe to repeat.
 
 ## Secrets — hard rules
 - Secret values live in the OS keychain (editor) or \`APILOT_SECRET_<name>\` (CI). They are never in files,
@@ -121,27 +137,83 @@ export interface AiFile {
 export function aiFiles(): AiFile[] {
   const skill = `---\nname: apilot\ndescription: ${SKILL_DESCRIPTION}\n---\n${MARKER}\n\n${SKILL_BODY}`;
   return [
-    { path: ".cursor/skills/apilot/SKILL.md", content: skill },
-    { path: ".claude/skills/apilot/SKILL.md", content: skill },
-    { path: ".github/instructions/apilot.instructions.md", content: `---\napplyTo: "**"\n---\n${MARKER}\n\n${SKILL_BODY}` },
+    { path: SHARED_SKILL, content: skill },
+    { path: CLAUDE_SKILL, content: skill },
+    { path: CURSOR_SKILL, content: skill },
+    { path: COPILOT_RULE, content: `---\napplyTo: "**"\n---\n${MARKER}\n\n${SKILL_BODY}` },
   ];
 }
 
 /**
- * Write the AI instruction files. Files the user took over (marker line
- * removed) are left alone. Returns the paths that were created or updated.
+ * Add the skill where this project's assistants look, and refresh the files
+ * Apilot manages. A deleted file is only brought back with `restore` (the user
+ * asked for it). Files the user took over (marker line removed) are left alone.
+ * Returns the paths that were created or updated.
  */
-export function writeAiFiles(root: string): string[] {
+export function writeAiFiles(root: string, opts: { restore?: boolean } = {}): string[] {
+  const has = (p: string) => existsSync(join(root, p));
+  const claude = has(".claude") || has("CLAUDE.md");
+  const wanted = new Set<string>();
+  if (!claude || has(".agents") || has("AGENTS.md")) wanted.add(SHARED_SKILL);
+  if (claude) wanted.add(CLAUDE_SKILL);
+
+  const added = addedBefore(root);
   const changed: string[] = [];
   for (const f of aiFiles()) {
     const full = join(root, f.path);
     if (existsSync(full)) {
+      added.add(f.path);
       const current = readFileSync(full, "utf-8");
-      if (current === f.content || !current.includes(MARKER)) continue;
+      if (!current.includes(MARKER) || current.replace(/\r\n/g, "\n") === f.content) continue;
+    } else {
+      if (!wanted.has(f.path) || (added.has(f.path) && !opts.restore)) continue;
+      added.add(f.path);
     }
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, f.content);
     changed.push(f.path);
   }
+  remember(root, added);
   return changed;
+}
+
+/** Delete the files Apilot manages, and remember it so they are not added again. */
+export function removeAiFiles(root: string): void {
+  const top = resolve(root);
+  for (const f of aiFiles()) {
+    const full = join(top, f.path);
+    try {
+      if (!readFileSync(full, "utf-8").includes(MARKER)) continue;
+      rmSync(full);
+      // Tidy up folders that are now empty; rmdir throws on the first that is not.
+      for (let dir = dirname(full); dir !== top; dir = dirname(dir)) rmdirSync(dir);
+    } catch {
+      /* not there, or the folder still holds other files */
+    }
+  }
+  remember(top, new Set(aiFiles().map((f) => f.path)));
+}
+
+/** The files Apilot has already added to this project at some point. */
+function addedBefore(root: string): Set<string> {
+  const all = () => new Set(aiFiles().map((f) => f.path));
+  const record = join(root, RECORD);
+  if (existsSync(record)) {
+    try {
+      return new Set((JSON.parse(readFileSync(record, "utf-8")) as { added: string[] }).added);
+    } catch {
+      return all(); // unreadable (e.g. a merge conflict): add nothing
+    }
+  }
+  // 0.2.0 wrote these three together, so where it ran, a missing one was deleted.
+  const setUpByOld = [CLAUDE_SKILL, CURSOR_SKILL, COPILOT_RULE].some((p) => existsSync(join(root, p)));
+  return setUpByOld ? all() : new Set();
+}
+
+function remember(root: string, added: Set<string>): void {
+  const file = join(root, RECORD);
+  const content = `${JSON.stringify({ about: "AI skill files Apilot has added. Delete one and it stays deleted.", added: [...added].sort() }, null, 2)}\n`;
+  if (existsSync(file) && readFileSync(file, "utf-8").replace(/\r\n/g, "\n") === content) return;
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, content);
 }

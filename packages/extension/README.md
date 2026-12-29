@@ -12,7 +12,7 @@ Keep your API requests and their real responses in your repo, next to the code t
 - **Typed models from real data.** Generate Dart (freezed or plain, plus Dio), TypeScript (zod + fetch), Kotlin (kotlinx + Retrofit), or Swift (Codable). Files you wrote by hand are never overwritten.
 - **Chaining.** Capture `$.data[0].id` from one response and use `{{orderId}}` in the next request.
 - **Import** from cURL, Postman v2, or OpenAPI/Swagger. Credentials in the import become keychain secrets automatically.
-- **Your AI already knows it.** When you open a project, Apilot adds skills for Cursor, Claude Code, and Copilot and registers its MCP server. There is no "connect" step. The AI can do everything the panel can: run endpoints, diff, find impact, generate models, edit requests, and manage versions.
+- **Your AI already knows it.** When you open a project, Apilot adds its skill in `.agents/skills/` (and `.claude/skills/` for Claude Code projects) and registers its MCP server. Delete the skill and it stays deleted. There is no "connect" step. The AI can do everything the panel can: run endpoints, diff, find impact, generate models, edit requests, and manage versions.
 
 ## Secrets stay secret
 
@@ -40,6 +40,10 @@ This fails the build on errors or breaking changes against the committed baselin
 | Setting | Default | |
 |---|---|---|
 | `apilot.ai.autoSetup` | `true` | Add AI skills and register the MCP server automatically |
+| `apilot.watch.onOpen` | `false` | Once a day on open, check safe (GET) endpoints and alert on breaking response changes |
+| `apilot.watch.environment` | empty | Environment for the daily check (empty: the selected one, never production) |
+| `apilot.mock.port` | `4010` | Port for the mock server (a free port is used if taken) |
+| `apilot.mock.lan` | `true` | Let phones on your network reach the mock server; `false` serves this machine only |
 | `apilot.timeout` | `30000` | Request timeout (ms) |
 
 To undo the AI setup, run **Apilot: Remove AI Assistant Setup**. It deletes only the files Apilot created.

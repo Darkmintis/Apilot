@@ -106,6 +106,19 @@ export interface EndpointFile {
     schema?: string; // path to schema file
   };
   after?: AfterStep[];
+  /** run unattended by the daily check: default true for GET/HEAD, false otherwise */
+  watch?: boolean;
+  /** what the mock server answers with; defaults to the baseline response */
+  mock?: MockResponse;
+}
+
+export interface MockResponse {
+  status?: number;
+  headers?: Record<string, string>;
+  /** raw string, or an object/array sent as JSON */
+  body?: unknown;
+  /** artificial latency in ms */
+  delay?: number;
 }
 
 export interface AfterStep {
@@ -113,6 +126,8 @@ export interface AfterStep {
 }
 
 export interface FolderFile {
+  /** endpoint id of a login request (e.g. "auth.login") run when a token is missing or a call returns 401 */
+  login?: string;
   auth?: EndpointAuth;
   headers?: Record<string, string>;
 }

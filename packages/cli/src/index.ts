@@ -11,6 +11,7 @@
 import { Command } from "commander";
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { createRequire } from "node:module";
 import { ProjectHub, Workspace, importSpec, type DiffResult, type ImportSource, type ProjectEntry } from "@apilot/core";
 import { LANGUAGES, generate, writeGenerated } from "@apilot/codegen";
 import { writeAiFiles } from "@apilot/skill";
@@ -25,9 +26,10 @@ function findRoot(): string {
 }
 
 const hub = ProjectHub.forRoot(findRoot());
+const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 const program = new Command();
 
-program.name("apilot").description("Run, diff, version, and generate code from your API endpoints.").version("0.1.0");
+program.name("apilot").description("Run, diff, version, and generate code from your API endpoints.").version(version);
 
 const icon = (level: string) => (level === "breaking" ? "✗" : level === "warning" ? "⚠" : level === "nonBreaking" ? "+" : "·");
 
@@ -77,10 +79,10 @@ program
 
 program
   .command("setup-ai")
-  .description("Add Apilot skills for Cursor, Claude Code, and Copilot to this project (the editor extension does this automatically)")
+  .description("Add (or restore) the Apilot skill for AI assistants (the editor extension adds it automatically)")
   .action(action(() => {
     const root = hub.defaultProject().root;
-    const written = writeAiFiles(root);
+    const written = writeAiFiles(root, { restore: true });
     console.log(written.length ? written.map((f) => `✓ ${f}`).join("\n") : "✓ AI skill files already up to date");
     console.log(`\nMCP server (for clients without the extension):\n  command: npx\n  args: ["-y", "@apilot/mcp"]\n  env: { "APILOT_PROJECT_ROOT": "${root}" }`);
   }));
