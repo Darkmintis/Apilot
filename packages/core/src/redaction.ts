@@ -19,25 +19,42 @@ export interface RedactionOptions {
   replacement?: string;
 }
 
-const DEFAULT_MASK_HEADERS = [
-  "authorization",
-  "cookie",
-  "set-cookie",
-  "x-api-key",
-  "x-auth-token",
-  "api-key",
-  "token",
-  "proxy-authorization",
-  "x-csrf-token",
-  "x-secret",
-];
-
 /** Query parameter names whose values are treated as secrets. */
 const SENSITIVE_QUERY_PARAMS = new Set([
   "token", "access_token", "access-token", "refreshtoken", "refresh_token", "refresh-token",
   "apikey", "api_key", "api-key", "secret", "password", "passwd", "pwd",
-  "auth", "auth_token", "authtoken", "key", "apikey", "credentials",
+  "auth", "auth_token", "authtoken", "key", "credentials", "sig", "signature",
 ]);
+
+/** Header names whose values are credentials. */
+export function isSecretHeader(name: string): boolean {
+  return /(authorization|cookie|token|secret|password|api[-_]?key|subscription[-_]key|functions[-_]key|auth[-_]key|access[-_]key|session[-_]?id)$/i.test(name);
+}
+
+export function isSecretQueryKey(name: string): boolean {
+  return SENSITIVE_QUERY_PARAMS.has(name.toLowerCase()) || /(api[-_]?key|access[-_]?token|secret|password|signature)$/i.test(name);
+}
+
+/** Request body fields an import turns into secrets. Pagination cursors are not credentials. */
+export function isSecretBodyKey(name: string): boolean {
+  return /(password|passwd|pwd|secret|secret[-_]?key|token|api[-_]?key|private[-_]?key|access[-_]?key)$/i.test(name) && !/(page|next|continuation|sync|cursor)[-_]?token$/i.test(name);
+}
+
+/** Variable or body field names that should be handled as secrets. */
+export function isSecretVariable(name: string): boolean {
+  return /(password|passwd|pwd|secret|secret[-_]?key|token|api[-_]?key|authorization|credentials|private[-_]?key|access[-_]?key|stripe[-_]?key|session([-_]?id)?|jwt|cookie)$/i.test(name);
+}
+
+/** A secret as it can appear on the wire: raw, URL encoded, form encoded or inside JSON. */
+function encodings(value: string): string[] {
+  const out = [value, JSON.stringify(value).slice(1, -1), new URLSearchParams({ v: value }).toString().slice(2)];
+  try {
+    out.push(encodeURIComponent(value));
+  } catch {
+    /* lone surrogate: no URL form */
+  }
+  return out;
+}
 
 export class Redactor {
   private readonly secretValues: string[];
@@ -46,14 +63,11 @@ export class Redactor {
   private readonly replacement: string;
 
   constructor(opts: RedactionOptions) {
-    this.secretValues = Object.values(opts.secretValues).filter(
-      (v) => v && v.length > 0
+    // Longest first, so a secret that contains another is masked whole.
+    this.secretValues = [...new Set(Object.values(opts.secretValues).filter((v) => v && v.length > 3).flatMap(encodings))].sort(
+      (a, b) => b.length - a.length
     );
-    this.maskHeaders = new Set(
-      (opts.maskHeaders ?? DEFAULT_MASK_HEADERS).map((h) =>
-        h.toLowerCase()
-      )
-    );
+    this.maskHeaders = new Set((opts.maskHeaders ?? []).map((h) => h.toLowerCase()));
     this.replacement = opts.replacement ?? "⟦REDACTED⟧";
 
     // Patterns for things that *look* like secrets even if we don't know
@@ -74,7 +88,7 @@ export class Redactor {
     let out = this.redactUrl(value);
     // 1. Exact secret substrings
     for (const secret of this.secretValues) {
-      if (secret.length > 3 && out.includes(secret)) {
+      if (out.includes(secret)) {
         out = out.split(secret).join(this.replacement);
       }
     }
@@ -91,6 +105,10 @@ export class Redactor {
    * redirect URL echoing a token) but the param name reveals it.
    */
   redactUrl(value: string): string {
+    // Cheap test first: parsing every string of a large response as a URL takes seconds.
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return value;
+    if (/^[^/?#]*\/\/[^/?#]*:[^/?#]*@/.test(value)) value = value.replace(/(\/\/[^/?#:]*:)[^/?#]*@/, `$1${this.replacement}@`);
+    if (!value.includes("?")) return value;
     let url: URL;
     try {
       url = new URL(value);
@@ -102,7 +120,7 @@ export class Redactor {
     const parts: string[] = [];
     let changed = false;
     for (const [key, val] of url.searchParams) {
-      const isSensitive = SENSITIVE_QUERY_PARAMS.has(key.toLowerCase()) && val;
+      const isSensitive = isSecretQueryKey(key) && val;
       if (isSensitive) {
         parts.push(`${encodeURIComponent(key)}=${this.replacement}`);
         changed = true;
@@ -118,7 +136,7 @@ export class Redactor {
   redactHeaders(headers: Record<string, string>): Record<string, string> {
     const result: Record<string, string> = {};
     for (const [key, value] of Object.entries(headers)) {
-      if (this.maskHeaders.has(key.toLowerCase())) {
+      if (isSecretHeader(key) || this.maskHeaders.has(key.toLowerCase())) {
         // Sensitive headers are fully masked
         result[key] = this.replacement;
       } else {
@@ -135,7 +153,10 @@ export class Redactor {
     if (typeof value === "string") {
       return this.redactString(value);
     }
-    if (typeof value === "number" || typeof value === "boolean") {
+    if (typeof value === "number") {
+      return this.secretValues.includes(String(value)) ? this.replacement : value;
+    }
+    if (typeof value === "boolean") {
       return value;
     }
     if (Array.isArray(value)) {
@@ -156,7 +177,34 @@ export class Redactor {
     return value;
   }
 
+  /** An error message: URLs inside it get the query and password treatment too. */
+  redactMessage(message: string): string {
+    return this.redactString(message.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"']+/gi, (url) => this.redactUrl(url)));
+  }
+
+  /** A request body as stored: JSON and form fields are masked by name too. */
+  redactBody(body: string): string {
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (parsed && typeof parsed === "object") {
+        const masked = JSON.stringify(this.redactObject(parsed));
+        // Keep the text as sent when nothing needed masking.
+        return masked === JSON.stringify(parsed) ? this.redactString(body) : masked;
+      }
+    } catch {
+      /* not JSON */
+    }
+    if (/^[^=&\s{<]+=[^&\s]*(&[^&\s]*)*$/.test(body)) {
+      const pairs = body.split("&").map((pair) => {
+        const [key] = [...new URLSearchParams(pair)][0] ?? [""];
+        return isSecretBodyKey(key) && pair.includes("=") ? `${pair.slice(0, pair.indexOf("="))}=${this.replacement}` : pair;
+      });
+      return this.redactString(pairs.join("&"));
+    }
+    return this.redactString(body);
+  }
+
   isSensitiveKey(key: string): boolean {
-    return /(password|passwd|pwd|secret|token|api[_-]?key|authorization|credentials|private[_-]?key|access[_-]?key|session|jwt|cookie|client[_-]?secret)$/i.test(key);
+    return isSecretVariable(key);
   }
 }
