@@ -104,16 +104,17 @@ Snapshots are redacted before they are written. The AI can declare a secret vari
 | `apilot-webview` | The panel UI (React) |
 | `dart/apilot_capture` | Dio interceptor that records Flutter app traffic |
 
-## Share between repositories
+## Link two repositories
 
-Web and app in separate repositories can use the same endpoints and accepted responses. You need one git repository that everyone can push to. It can be an empty new one, or one you already share: Apilot only uses its `apilot-sync` branch.
+Web and app in separate repositories can use the same endpoints and accepted responses.
 
-1. In each repository run **Apilot: Share with Other Repositories** (or `apilot sync <git address>`) with the same address.
+1. In the web repository run **Apilot: Link Another Repository** (or `apilot sync <address>`) and paste the app repository's address.
 2. Commit `.apilot/apilot.yaml` and `.apilot/.gitignore`.
 
-Teammates click **Turn On Sync** once. From then on Apilot fetches and publishes by itself.
+That is all. In both repositories people click **Turn On Sync** once (in the app repository after their next fetch), and from then on Apilot fetches and publishes by itself. No commits are needed for later changes.
 
-- Each repository keeps its own code and `apilot.yaml`; nobody needs access to the other one.
+- Apilot keeps the shared files on an `apilot-sync` branch of the app repository. Its code branches are never touched.
+- Web developers need push access to the app repository. App developers only need their own.
 - Shared: endpoints, environments, baselines and accepted responses. Everyday responses, secrets and an environment called `local` stay on your machine.
 - If two people change the same line, the one who syncs last wins. The `apilot-sync` branch keeps the earlier one.
 - Delete endpoints from Apilot. A file removed by hand comes back.
@@ -139,7 +140,7 @@ apilot codegen orders.list --lang dart
 apilot import openapi spec.yaml
 apilot check --env dev --markdown "$GITHUB_STEP_SUMMARY"
 apilot check --var baseUrl=https://pr-42.example.com   # test a preview deployment
-apilot sync <git address>         # share with your other repositories
+apilot sync <other repo address>  # link another repository
 apilot setup-ai                   # add or restore the AI skill
 ```
 
