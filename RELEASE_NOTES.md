@@ -6,7 +6,7 @@ Apilot 0.3.0
 - Auto-login: add `login:` to `_folder.yaml` and Apilot signs in when a token is missing or expired
 - Daily check: an optional once-a-day alert when an API response breaks
 - CI: `apilot check --var baseUrl=…` tests a preview deployment
-- The AI skill now lives in `.agents/skills/` (plus `.claude/` for Claude Code) and stays deleted if you delete it
+- New projects get the AI skill in `.agents/skills/`, or `.claude/skills/` for Claude Code. Delete it and it stays deleted
 - Security fixes: tokens could end up unredacted in saved responses, version history, imported files or errors. Check your committed `.apilot/` folder and rotate any token you find there
 - Many fixes for imports, code generation, multi-project workspaces and the Dart capture plugin
 
