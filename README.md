@@ -104,17 +104,18 @@ Snapshots are redacted before they are written. The AI can declare a secret vari
 | `apilot-webview` | The panel UI (React) |
 | `dart/apilot_capture` | Dio interceptor that records Flutter app traffic |
 
-## Link two repositories
+## Link repositories
 
-Web and app in separate repositories can use the same endpoints and accepted responses.
+Web, app, admin and any other repository can use the same endpoints and accepted responses. Pick one of them as the home, usually the one most teams can push to, such as the backend.
 
-1. In the web repository run **Apilot: Link Another Repository** (or `apilot sync <address>`) and paste the app repository's address.
+1. In each of the other repositories run **Apilot: Link Another Repository** (or `apilot sync <address>`) and paste the home repository's address.
 2. Commit `.apilot/apilot.yaml` and `.apilot/.gitignore`.
 
-That is all. In both repositories people click **Turn On Sync** once (in the app repository after their next fetch), and from then on Apilot fetches and publishes by itself. No commits are needed for later changes.
+That is all. People click **Turn On Sync** once (in the home repository after their next fetch), and from then on Apilot fetches and publishes by itself. No commits are needed for later changes.
 
-- Apilot keeps the shared files on an `apilot-sync` branch of the app repository. Its code branches are never touched.
-- Web developers need push access to the app repository. App developers only need their own.
+- Apilot keeps the shared files on an `apilot-sync` branch of the home repository. Its code branches are never touched.
+- Teams that link need push access to the home repository, not to each other's. The home team only needs its own.
+- Endpoints a repository already had are added to the shared ones.
 - Shared: endpoints, environments, baselines and accepted responses. Everyday responses, secrets and an environment called `local` stay on your machine.
 - If two people change the same line, the one who syncs last wins. The `apilot-sync` branch keeps the earlier one.
 - Delete endpoints from Apilot. A file removed by hand comes back.
