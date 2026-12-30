@@ -80,7 +80,7 @@
       { "command": "apilot.refresh", "title": "Refresh", "category": "Apilot", "icon": "$(refresh)" },
       { "command": "apilot.checkChanges", "title": "Check APIs for Changes", "category": "Apilot", "icon": "$(bell)" },
       { "command": "apilot.mock.start", "title": "Start Mock Server", "category": "Apilot", "icon": "$(radio-tower)" },
-      { "command": "apilot.mock.stop", "title": "Stop Mock Server", "category": "Apilot" },
+      { "command": "apilot.mock.stop", "title": "Stop Mock Server", "category": "Apilot", "icon": "$(debug-stop)" },
       { "command": "apilot.setupAi", "title": "Set Up AI Assistant (skills + MCP)", "category": "Apilot" },
       { "command": "apilot.removeAi", "title": "Remove AI Assistant Setup", "category": "Apilot" }
     ],
@@ -89,18 +89,20 @@
         { "command": "apilot.open", "when": "view == apilot.endpoints && apilot.hasProject", "group": "navigation@1" },
         { "command": "apilot.newEndpoint", "when": "view == apilot.endpoints && apilot.hasProject", "group": "navigation@2" },
         { "command": "apilot.runAll", "when": "view == apilot.endpoints && apilot.hasProject", "group": "navigation@3" },
-        { "command": "apilot.refresh", "when": "view == apilot.endpoints", "group": "navigation@4" },
+        { "command": "apilot.mock.start", "when": "view == apilot.endpoints && apilot.hasProject && !apilot.mockRunning", "group": "navigation@4" },
+        { "command": "apilot.mock.stop", "when": "view == apilot.endpoints && apilot.mockRunning", "group": "navigation@4" },
+        { "command": "apilot.refresh", "when": "view == apilot.endpoints", "group": "navigation@5" },
         { "command": "apilot.import", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@1" },
         { "command": "apilot.environments", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@2" },
         { "command": "apilot.checkChanges", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@3" },
-        { "command": "apilot.mock.start", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@4" },
-        { "command": "apilot.setupAi", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@5" }
+        { "command": "apilot.setupAi", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@4" }
       ],
       "view/item/context": [
         { "command": "apilot.runEndpoint", "when": "view == apilot.endpoints && viewItem == endpoint", "group": "inline@1" },
         { "command": "apilot.openFile", "when": "view == apilot.endpoints && viewItem == endpoint", "group": "inline@2" }
       ],
       "commandPalette": [
+        { "command": "apilot.mock.stop", "when": "apilot.mockRunning" },
         { "command": "apilot.runEndpoint", "when": "false" },
         { "command": "apilot.openFile", "when": "false" },
         { "command": "apilot.init", "when": "!apilot.hasProject" }

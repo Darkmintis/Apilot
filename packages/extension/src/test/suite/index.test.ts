@@ -100,7 +100,7 @@ suite("Apilot extension", () => {
   });
 
   test("the AI sees every project through the bridge", async () => {
-    createNestedProject(); // idempotent — this test also runs on its own
+    createNestedProject(); // idempotent - this test also runs on its own
     await vscode.commands.executeCommand("apilot.refresh");
 
     const file = path.join(root(), ".apilot/.local/bridge.json");

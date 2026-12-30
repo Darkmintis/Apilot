@@ -36,7 +36,7 @@ export class SnapshotStore {
         method: raw.request.method,
         url: r.redactString(raw.request.url),
         headers: r.redactHeaders(raw.request.headers),
-        body: raw.request.body === null ? null : r.redactString(raw.request.body),
+        body: raw.request.body === null ? null : r.redactBody(raw.request.body),
       },
       status: raw.status,
       headers: r.redactHeaders(raw.headers),
@@ -57,9 +57,8 @@ export class SnapshotStore {
   /** Newest first. */
   list(endpointId: string): SnapshotMeta[] {
     const baseline = this.baselineId(endpointId);
-    return this.files(endpointId)
-      .map(({ file }) => {
-        const s = JSON.parse(readFileSync(file, "utf-8")) as SnapshotRedacted;
+    return this.all(endpointId)
+      .map((s) => {
         return {
           id: s.id,
           endpointId: s.endpointId,
@@ -76,7 +75,7 @@ export class SnapshotStore {
 
   load(endpointId: string, id: string): SnapshotRedacted | undefined {
     const file = this.path(endpointId, id);
-    return file ? (JSON.parse(readFileSync(file, "utf-8")) as SnapshotRedacted) : undefined;
+    return file ? readSnapshot(file) : undefined;
   }
 
   /** Absolute file path of a snapshot (used for the editor's native diff). */
@@ -85,12 +84,21 @@ export class SnapshotStore {
   }
 
   latest(endpointId: string): SnapshotRedacted | undefined {
-    const first = this.files(endpointId)[0];
-    return first ? this.load(endpointId, first.id) : undefined;
+    for (const { file } of this.files(endpointId)) {
+      const s = readSnapshot(file);
+      if (s) return s;
+    }
+    return undefined;
   }
 
+  /** How many responses are saved, without reading them. */
+  count(endpointId: string): number {
+    return this.files(endpointId).length;
+  }
+
+  /** Newest first. A file damaged by a merge conflict is skipped, not fatal. */
   all(endpointId: string): SnapshotRedacted[] {
-    return this.files(endpointId).map(({ file }) => JSON.parse(readFileSync(file, "utf-8")) as SnapshotRedacted);
+    return this.files(endpointId).flatMap(({ file }) => readSnapshot(file) ?? []);
   }
 
   baselineId(endpointId: string): string | undefined {
@@ -100,6 +108,12 @@ export class SnapshotStore {
     } catch {
       return undefined;
     }
+  }
+
+  /** The marker's path when it exists but names no readable response. */
+  brokenBaseline(endpointId: string): string | undefined {
+    const marker = join(this.dir(endpointId), "baseline");
+    return existsSync(marker) && !this.baseline(endpointId) ? marker : undefined;
   }
 
   baseline(endpointId: string): SnapshotRedacted | undefined {
@@ -133,5 +147,13 @@ export class SnapshotStore {
     const baseline = this.baselineId(endpointId);
     const extra = this.files(endpointId).filter((f) => f.id !== baseline).slice(this.retention);
     for (const f of extra) unlinkSync(f.file);
+  }
+}
+
+function readSnapshot(file: string): SnapshotRedacted | undefined {
+  try {
+    return JSON.parse(readFileSync(file, "utf-8")) as SnapshotRedacted;
+  } catch {
+    return undefined;
   }
 }

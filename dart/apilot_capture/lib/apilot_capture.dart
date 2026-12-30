@@ -1,10 +1,4 @@
-// Generated plugin project apilot_capture from
-// apilot_capture.
-//
-// Registers the generated plugin.
-//
-// MODIFICATIONS BY HAND SHOULD BE REMOVED.
-import 'package:apilot_capture/apilot_capture.dart';
-import 'package:apilot_capture/src/apilot_capture_platform.dart';
+/// Dio interceptor that captures traffic into `.apilot/snapshots/`, redacted.
+library;
 
-export package:apilot_capture/src/apilot_capture_platform.dart show ApilotCapturePlatform;
+export 'src/apilot_capture_platform.dart';

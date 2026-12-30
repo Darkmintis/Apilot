@@ -12,7 +12,7 @@ It is not a Postman replacement. It exists to keep your API contract, its histor
 - **Every project in the workspace.** Each `.apilot/apilot.yaml`, nested or not, becomes its own sidebar group.
 - **History and versions.** Every save lands in `.apilot/history/`; any response can become the baseline, and request versions can be diffed and restored.
 - **Breaking-change detection.** Removed fields, type changes, new nullability, and dropped enum values are breaking. Added fields are safe.
-- **Codegen.** Dart, TypeScript, Kotlin, Swift. Identical shapes share a class, repeated strings become enums, ISO dates stay dates — and hand-written files are never overwritten.
+- **Codegen.** Dart, TypeScript, Kotlin, Swift. Identical shapes share a class, repeated strings become enums, ISO dates stay dates - and hand-written files are never overwritten.
 - **Chaining, defaults, imports.** Chain values with `after: [{ set: {...} }]`, share headers/auth and run order from `_folder.yaml`, and import from cURL, Postman v2, or OpenAPI.
 - **AI with no setup.** Adds an Apilot skill in `.agents/skills/` (and `.claude/skills/` for Claude Code projects) and registers its 24-tool MCP server. Delete the skill and it stays deleted.
 - **CI.** `apilot check` fails the build on errors or breaking changes.
@@ -21,7 +21,7 @@ It is not a Postman replacement. It exists to keep your API contract, its histor
 
 Apilot discovers every `.apilot/apilot.yaml` under the folders you open (4 levels deep, skipping `node_modules`, `build`, `dist`, and other noise folders). Each project keeps its own endpoints, environments, snapshots, and history.
 
-- The **sidebar** shows one group per project. A folder with no Apilot yet is listed with an *init* action.
+- The **sidebar** shows one open group per project. A folder with no Apilot yet is listed last with a *set up* action.
 - The **panel** keeps track of which project you are in, along with that project's environments and secrets.
 - The **AI** gets the whole picture: `list_endpoints` returns each project with its id, and every endpoint tool takes an optional `project`:
 
@@ -61,7 +61,7 @@ Turn on `apilot.watch.onOpen` (Apilot offers it once) and each project is checke
 
 ## Mock server
 
-Run **Apilot: Start Mock Server** and your endpoints answer over HTTP on your machine's network address, so a phone or emulator can call them like a real backend, before the backend exists or while it is down. Point your app's base URL at the address shown (an Android emulator uses `10.0.2.2`).
+Click the mock server icon in either sidebar (or run **Apilot: Start Mock Server**) and your endpoints answer over HTTP on your machine's network address, so a phone or emulator can call them like a real backend, before the backend exists or while it is down. The panel's Overview lists the addresses with copy buttons; point your app's base URL at one of them (an Android emulator uses `10.0.2.2`).
 
 Each endpoint answers with its `mock:` block, else its baseline response:
 
@@ -81,6 +81,8 @@ The server is reachable by every device on your network while it runs; set `apil
 ## Secrets
 
 Secret values never touch files, git, or the AI.
+
+In the editor, paste a token, password or key straight into the **Auth** tab. It goes to your OS keychain and the file only holds `{{authToken}}`. If a key is typed into a header, parameter or JSON body field, Apilot offers to move it to the keychain.
 
 | Where | Secret values come from |
 |---|---|
@@ -115,6 +117,7 @@ apilot history orders.list        # request versions
 apilot codegen orders.list --lang dart
 apilot import openapi spec.yaml
 apilot check --env dev --markdown "$GITHUB_STEP_SUMMARY"
+apilot check --var baseUrl=https://pr-42.example.com   # test a preview deployment
 apilot setup-ai                   # add or restore the AI skill
 ```
 
@@ -151,12 +154,12 @@ When the editor is open, the MCP server forwards calls to the extension over a l
   .local/              # machine-local state, gitignored
 ```
 
-Each project has its own `.apilot/` folder. A workspace can hold several of them — one per project — and the extension finds them all.
+Each project has its own `.apilot/` folder. A workspace can hold several of them - one per project - and the extension finds them all.
 
 ## Install the extension
 
 Apilot is not on the Marketplace yet, so install the newest build from the
-[Releases page](https://github.com/Darkmintis/Apilot/releases/latest) — or fetch it without
+[Releases page](https://github.com/Darkmintis/Apilot/releases/latest) - or fetch it without
 leaving the terminal (the file name carries the version, so don't hard-code it):
 
 ```bash
@@ -169,7 +172,7 @@ Without the GitHub CLI, grab the `.vsix` from the release page and pass the exac
 e.g. `code --install-extension apilot-0.3.0.vsix`.
 
 Once the Marketplace listing is live, `code --install-extension darkmintis.apilot` is the
-shorter path — and publishing to Open VSX would give Cursor the same one-liner.
+shorter path - and publishing to Open VSX would give Cursor the same one-liner.
 
 Commit the generated skill file and `.apilot/ai.json`. Every teammate's AI agent then knows how to
 install the extension and set itself up, even if only one developer uses Apilot. The skill goes in
@@ -188,7 +191,7 @@ pnpm publish:packages   # @apilot/core, skill, codegen, mcp, cli (dependency ord
 
 ## Development
 
-Requires **Node 24** (see `.nvmrc`) and pnpm 11 via corepack — run `corepack enable` once.
+Requires **Node 24** (see `.nvmrc`) and pnpm 11 via corepack - run `corepack enable` once.
 
 ```bash
 pnpm install
@@ -205,12 +208,12 @@ pnpm --filter apilot package                  # build the .vsix
 `pnpm --filter apilot test` downloads VS Code on first run. On a headless Linux machine use
 `xvfb-run -a pnpm --filter apilot test`.
 
-Personal notes, plans, and local install scripts live in **`.local/`** (gitignored — never published). Per-project Apilot runtime state is under **`.apilot/.local/`**.
+Personal notes, plans, and local install scripts live in **`.local/`** (gitignored - never published). Per-project Apilot runtime state is under **`.apilot/.local/`**.
 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports go through
-[SECURITY.md](SECURITY.md) — privately, never in a public issue.
+[SECURITY.md](SECURITY.md) - privately, never in a public issue.
 
 ## License
 

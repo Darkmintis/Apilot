@@ -72,9 +72,15 @@ export interface AppState {
   projects?: ProjectInfo[];
   env?: string;
   environments?: string[];
-  /** Environment per project — each project has its own environments. */
+  /** Environment per project - each project has its own environments. */
   projectEnvs?: Record<string, { env?: string; environments: string[] }>;
+  /** The active project's collections. */
   collections?: CollectionEntry[];
+  projectCollections?: Record<string, CollectionEntry[]>;
+  /** Projects that could not be read. */
+  errors?: string[];
+  /** Set while the mock server runs. */
+  mock?: { project: string; name: string; port: number; local: string; network: string[]; emulator: string } | null;
   endpoints?: (EndpointEntry & { health: Health; project: string })[];
 }
 

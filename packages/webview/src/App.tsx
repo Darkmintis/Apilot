@@ -2,12 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import { Download, PanelLeft, Play, Plus } from "lucide-react";
 import { call, confirm, HEALTH_LABEL, onHostMessage, persisted, unsaved, type AppState } from "./api";
 import { Sidebar } from "./components/Sidebar";
+import { MockCard } from "./components/MockCard";
 import { EndpointView } from "./components/EndpointView";
 import { EnvironmentsPage, ImportPage, RunAllPage, WelcomePage } from "./components/Pages";
 import { Spinner } from "./components/ResultTabs";
 
 export type View =
-  | { kind: "home" }
+  | { kind: "home"; project?: string }
   | { kind: "endpoint"; id: string; project?: string; tab?: string }
   | { kind: "new"; project?: string }
   | { kind: "import"; project?: string }
@@ -15,9 +16,7 @@ export type View =
   | { kind: "runAll"; project?: string; autorun?: boolean };
 
 const sameView = (a: View, b: View) =>
-  a.kind === b.kind &&
-  (a.kind !== "endpoint" ||
-    (a.id === (b as { id: string }).id && (a.project ?? "") === ((b as { project?: string }).project ?? "")));
+  a.kind === b.kind && (a.project ?? "") === (b.project ?? "") && (a.kind !== "endpoint" || a.id === (b as { id: string }).id);
 
 export default function App() {
   const [state, setState] = useState<AppState | null>(null);
@@ -52,11 +51,13 @@ export default function App() {
       onHostMessage((msg) => {
         if (msg.type === "changed") reload();
         if (msg.type === "focus") {
-          if (msg.endpointId) setView({ kind: "endpoint", id: msg.endpointId, project: msg.project, tab: msg.tab });
-          else if (msg.view) setView({ kind: msg.view, project: msg.project, autorun: msg.autorun } as View);
+          // Commands don't name a project: stay in the one on screen.
+          const project = msg.project ?? view.project;
+          if (msg.endpointId) setView({ kind: "endpoint", id: msg.endpointId, project, tab: msg.tab });
+          else if (msg.view) setView({ kind: msg.view, project, autorun: msg.autorun } as View);
         }
       }),
-    [reload, setView]
+    [reload, setView, view]
   );
 
   if (!state) return <Spinner label="Loading Apilot…" />;
@@ -65,8 +66,8 @@ export default function App() {
   const projects = state.projects ?? [];
   const activeProject = state.activeProject ?? projects[0]?.id ?? "";
   /** The project the user is looking at right now. */
-  const viewProject = view.kind !== "home" ? view.project : undefined;
-  const focusProject = viewProject ?? activeProject;
+  const focusProject = projects.some((p) => p.id === view.project) ? view.project! : activeProject;
+  const collections = state.projectCollections?.[focusProject] ?? state.collections ?? [];
   const env = state.projectEnvs?.[focusProject]?.env ?? state.env ?? "";
 
   const changeEnv = (e: string) => call("setEnv", { env: e, project: focusProject }).then(reload);
@@ -82,17 +83,20 @@ export default function App() {
             <PanelLeft size={16} />
           </button>
         )}
+        {state.errors?.map((e) => (
+          <div key={e} className="banner error">{e}</div>
+        ))}
         {view.kind === "endpoint" && known && (
           <EndpointView key={`${focusProject}:${view.id}`} id={view.id} project={focusProject} env={env} tab={view.tab} version={version} setView={setView} />
         )}
         {view.kind === "new" && (
-          <EndpointView key="new" project={focusProject} env={env} version={version} setView={setView} collections={state.collections!.map((c) => c.id)} />
+          <EndpointView key={`new:${focusProject}`} project={focusProject} env={env} version={version} setView={setView} collections={collections.map((c) => c.id)} />
         )}
-        {view.kind === "import" && <ImportPage project={focusProject} env={env} setView={setView} />}
+        {view.kind === "import" && <ImportPage key={focusProject} project={focusProject} env={env} setView={setView} />}
         {view.kind === "environments" && (
-          <EnvironmentsPage project={focusProject} env={env} environments={state.projectEnvs?.[focusProject]?.environments ?? state.environments ?? []} version={version} changeEnv={changeEnv} />
+          <EnvironmentsPage key={focusProject} project={focusProject} env={env} environments={state.projectEnvs?.[focusProject]?.environments ?? state.environments ?? []} version={version} changeEnv={changeEnv} />
         )}
-        {view.kind === "runAll" && <RunAllPage project={focusProject} env={env} state={state} autorun={view.autorun} setView={setView} />}
+        {view.kind === "runAll" && <RunAllPage key={focusProject} project={focusProject} env={env} collections={collections} autorun={view.autorun} setView={setView} />}
         {(view.kind === "home" || !known) && <Overview state={state} setView={setView} project={focusProject} />}
       </main>
     </div>
@@ -105,19 +109,21 @@ function Overview({ state, setView, project }: { state: AppState; setView: (v: V
   const attention = eps.filter((e) => e.health.state === "breaking" || e.health.state === "failed" || e.health.state === "changed");
   const projects = state.projects ?? [];
   const multi = projects.length > 1;
+  const initialized = projects.filter((p) => p.hasApilot).length;
+  const projectName = projects.find((p) => p.id === project)?.name ?? state.project!.name;
   return (
     <div className="page">
       <header className="page-head">
         <div>
-          <h1>{multi ? projects.find((p) => p.id === project)?.name ?? state.project!.name : state.project!.name}</h1>
+          <h1>{multi ? projectName : state.project!.name}</h1>
           <p className="muted">
-            {eps.length} endpoint{eps.length === 1 ? "" : "s"} · <span className="chip">{state.env}</span>
-            {multi && <> · <span className="chip">{projects.filter((p) => p.hasApilot).length} projects</span></>}
+            {eps.length} endpoint{eps.length === 1 ? "" : "s"}
+            {initialized > 1 && ` in ${initialized} projects`} · <span className="chip">{state.projectEnvs?.[project]?.env ?? state.env}</span>
           </p>
         </div>
         <div className="row gap-s wrap">
           <button className="primary" onClick={() => setView({ kind: "runAll", project, autorun: true })} disabled={!eps.length}>
-            <Play size={14} /> Run all
+            <Play size={14} /> {initialized > 1 ? `Run all in ${projectName}` : "Run all"}
           </button>
           <button onClick={() => setView({ kind: "new", project })}>
             <Plus size={14} /> New endpoint
@@ -160,6 +166,7 @@ function Overview({ state, setView, project }: { state: AppState; setView: (v: V
           </ul>
         )}
       </section>
+      <MockCard state={state} project={project} />
       <p className="muted small hint">
         Your AI assistant already knows Apilot. Ask it to “run orders.list and update the models”, or “what breaks if this API changed?”.
       </p>

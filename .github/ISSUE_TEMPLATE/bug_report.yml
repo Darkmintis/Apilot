@@ -1,10 +1,10 @@
 name: Bug report
-description: Something broke — a request, a diff, the panel, the AI tools, or the CLI.
+description: Something broke - a request, a diff, the panel, the AI tools, or the CLI.
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. A few fields below save a round trip — especially the profile
+        Thanks for the report. A few fields below save a round trip - especially the profile
         one: with VS Code profiles, an extension can be installed and still never load.
 
         **Never paste a token, password, or cookie here.** Replace it with `REDACTED`.

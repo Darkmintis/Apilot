@@ -1,5 +1,5 @@
 /**
- * @apilot/core — Core logic for Apilot.
+ * @apilot/core - Core logic for Apilot.
  *
  * All shared logic lives here. Zero VS Code / editor dependencies.
  * The extension, MCP server, and CLI all depend on this package.
@@ -44,6 +44,8 @@ export { importSpec, tokenizeShell, type ImportSource, type ImportResult } from 
 export {
   ProjectHub,
   discoverProjects,
+  runAcross,
+  type AcrossResult,
   singleProjectContext,
   isToolContext,
   type ProjectEntry,

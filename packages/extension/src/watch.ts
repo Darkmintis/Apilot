@@ -27,7 +27,7 @@ export async function onOpen(host: WatchHost): Promise<void> {
   if (host.state.get("apilot.watch.offered") || !host.hub.projects.some((p) => p.hasApilot)) return;
   await host.state.update("apilot.watch.offered", true);
   const pick = await vscode.window.showInformationMessage(
-    "Apilot can check your APIs for response changes once a day when you open this project. It only calls GET requests, never asks for secrets, and skips production.",
+    "Apilot can check your APIs for response changes once a day when you open a project (any project, until you turn it off). It calls GET requests, plus a collection's login request when one is set up. It never asks for secrets and skips production.",
     "Turn On",
     "Not Now"
   );

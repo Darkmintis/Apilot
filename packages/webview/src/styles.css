@@ -140,6 +140,9 @@ input[type="radio"] { min-height: 0; accent-color: var(--btn); }
   font-weight: 600; font-size: 0.8em; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); gap: 4px;
 }
 .group:hover:not(:disabled) { background: var(--hover); color: var(--fg); }
+/* several projects: their collections sit one level in */
+.nested .group { padding-left: 18px; }
+.nested .ep { padding-left: 36px; }
 .ep { width: 100%; justify-content: flex-start; min-height: 24px; padding: 3px 12px 3px 24px; border: none; border-radius: 0; background: none; gap: 8px; }
 .ep:hover:not(:disabled) { background: var(--hover); }
 .ep.active { background: var(--inactive); }
@@ -317,3 +320,18 @@ body.vscode-light .t-string { color: #a31515; } body.vscode-light .t-integer, bo
   .field { grid-template-columns: 1fr; gap: 4px; }
   .tab-body .history th:nth-child(3), .tab-body .history td:nth-child(3), .tab-body .history th:nth-child(4), .tab-body .history td:nth-child(4) { display: none; }
 }
+
+/* credentials */
+.secret { display: flex; flex-direction: column; gap: 4px; }
+.secret .row > input { flex: 1; min-width: 0; }
+.secret .hint { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 0 140px; }
+.secret .hint button.link { align-self: center; }
+.secrets { margin-top: 10px; }
+.banner.row .grow { flex: 1; min-width: 160px; }
+
+/* mock server */
+.card.mock { margin-top: 12px; }
+.card.mock h2 { margin: 0; }
+.card.mock .grow { flex: 1; }
+.card.mock table { margin: 6px 0; }
+.card.mock td:last-child { width: 32px; }

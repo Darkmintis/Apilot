@@ -31,7 +31,7 @@ Secret *values* are never written to `.apilot/`: the editor keeps them in the OS
 and CI reads `APILOT_SECRET_<name>`. Responses are redacted before they are saved.
 
 But redaction only knows about values you declared. **If an endpoint returns a secret that
-is not modelled as a variable — a session token in a response body, a personal identifier —
+is not modelled as a variable - a session token in a response body, a personal identifier -
 it can land in `.apilot/snapshots/` and be committed.** Treat snapshots as data you publish:
 review them before committing, and keep secrets out of response bodies where the API allows.
 

@@ -97,6 +97,7 @@ describe("Workspace end-to-end", () => {
 
   it("imports cURL without writing the token into the repo", async () => {
     const { ws, root, vault } = makeWorkspace();
+    vault.clear(); // a token already stored is never overwritten; see importers.test.ts
     const res = await importSpec(ws, "curl", `curl -X POST 'https://api.shop.io/v1/orders?draft=1' -H 'Authorization: Bearer abc.def.ghi' --json '{"sku":"A1"}'`);
     const file = readFileSync(join(root, ".apilot/collections/imported/post-v1-orders.yaml"), "utf-8");
     expect(res.created).toEqual(["imported.post-v1-orders"]);
@@ -142,7 +143,7 @@ describe("Workspace end-to-end", () => {
     ws.saveEndpoint({ collection: "orders", name: "Get", method: "GET", url: "{{baseUrl}}/orders" });
     // Modify to v2
     ws.saveEndpoint({ id: "orders.get", name: "Get order", method: "GET", url: "{{baseUrl}}/orders/{{id}}" });
-    // Restore v1 — creates a new revision (v3) with v1's definition
+    // Restore v1 - creates a new revision (v3) with v1's definition
     const result = ws.restoreRevision("orders.get", 1);
     const revs = ws.revisions("orders.get");
     expect(revs.map((r) => r.revision)).toEqual([3, 2, 1]);

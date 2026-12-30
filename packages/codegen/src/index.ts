@@ -1,5 +1,5 @@
 /**
- * Codegen — typed models + a thin API call from an endpoint's real responses.
+ * Codegen - typed models + a thin API call from an endpoint's real responses.
  *
  * One model walker turns the inferred schema into named classes and enums;
  * each language only renders them:
@@ -13,12 +13,14 @@
  * (with an `unknown` fallback so a new server value never crashes decoding),
  * and objects keyed by ids become maps.
  *
- * Generated files carry a header. Files without it are hand-written and are
- * never overwritten; identical output is not rewritten (diff-aware regen).
+ * Generated files start with a header. Files without it are hand-written and
+ * are never overwritten; identical output is not rewritten (diff-aware regen).
+ * Nothing is written outside the project's repository unless the caller says a
+ * person asked for that folder.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ApilotSchema, Workspace } from "@apilot/core";
 
 export const LANGUAGES = ["dart", "typescript", "kotlin", "swift"] as const;
@@ -63,27 +65,71 @@ export function generate(ws: Workspace, endpointId: string, language: string, op
   return [{ path: join(outDir, fileName(endpointId, lang)), content, language: lang }];
 }
 
-/** Write generated files, skipping hand-written files and unchanged output. */
-export function writeGenerated(root: string, files: GeneratedFile[]): { written: string[]; unchanged: string[]; skipped: string[] } {
-  const result = { written: [] as string[], unchanged: [] as string[], skipped: [] as string[] };
-  for (const f of files) {
-    const full = join(root, f.path);
-    if (existsSync(full)) {
-      const current = readFileSync(full, "utf-8");
-      if (current === f.content) {
-        result.unchanged.push(f.path);
-        continue;
-      }
-      if (!current.includes(GENERATED_MARKER)) {
-        result.skipped.push(f.path);
-        continue;
-      }
+/**
+ * Write generated files, skipping hand-written files and unchanged output.
+ * Every file is checked before any is written. `allowOutside` is for a folder a
+ * person typed (CLI `--out`); paths from apilot.yaml or a tool must stay inside
+ * the git repository holding the project (the project root without `.git`).
+ */
+export function writeGenerated(root: string, files: GeneratedFile[], opts: { allowOutside?: boolean } = {}): { written: string[]; unchanged: string[]; skipped: string[] } {
+  const boundary = opts.allowOutside ? undefined : repositoryOf(root);
+  const plan = files.map((f) => {
+    const full = resolve(root, f.path);
+    if (boundary && !isInside(boundary, full)) {
+      throw new Error(`Refusing to write ${f.path}: it is outside ${boundary}. Use a folder inside it, or run \`apilot codegen --out <dir>\` yourself.`);
     }
-    mkdirSync(dirname(full), { recursive: true });
-    writeFileSync(full, f.content);
-    result.written.push(f.path);
+    const current = existsSync(full) ? readFileSync(full, "utf-8") : undefined;
+    const generated = current !== undefined && GENERATED_HEADER.test(current);
+    const owner = generated ? sourceOf(current) : undefined;
+    const source = sourceOf(f.content);
+    if (owner && source && owner !== source) {
+      throw new Error(`${f.path} was generated from "${owner}", not "${source}". Use another output folder, rename one of the endpoints, or delete the file if "${owner}" no longer exists.`);
+    }
+    return { f, full, current, generated };
+  });
+
+  const result = { written: [] as string[], unchanged: [] as string[], skipped: [] as string[] };
+  for (const { f, full, current, generated } of plan) {
+    if (current === f.content) result.unchanged.push(f.path);
+    else if (current !== undefined && !generated) result.skipped.push(f.path);
+    else {
+      mkdirSync(dirname(full), { recursive: true });
+      writeFileSync(full, f.content);
+      result.written.push(f.path);
+    }
   }
   return result;
+}
+
+/** Only a file that starts with the header is ours; merely mentioning it is not enough. */
+const GENERATED_HEADER = new RegExp(`^\\uFEFF?// ${GENERATED_MARKER}`);
+const sourceOf = (content: string): string | undefined => /^\/\/ Source: (\S+) \(/m.exec(content)?.[1];
+
+/** The enclosing git repository, so monorepo siblings are reachable; else the project root. */
+function repositoryOf(root: string): string {
+  for (let dir = resolve(root); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) return dir;
+    if (dirname(dir) === dir) return resolve(root);
+  }
+}
+
+/** Where a path really lands once links are followed, including parts not created yet. */
+function realTarget(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    try {
+      return realTarget(resolve(dirname(path), readlinkSync(path))); // dangling link
+    } catch {
+      const parent = dirname(path);
+      return parent === path ? path : join(realTarget(parent), basename(path));
+    }
+  }
+}
+
+function isInside(base: string, target: string): boolean {
+  const rel = relative(realTarget(base), realTarget(target));
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 export function fileName(endpointId: string, lang: Language): string {
@@ -116,7 +162,9 @@ type T =
   | { k: "map"; of?: T }
   | { k: "model"; name: string }
   | { k: "enum"; name: string }
-  | { k: "list"; of: T };
+  | { k: "list"; of: T }
+  /** list items, map values and the root; fields carry their own `nullable` */
+  | { k: "nullable"; of: T };
 
 interface Field {
   key: string;
@@ -143,16 +191,55 @@ const DYNAMIC_KEY = /^(\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 const GENERIC_LIST_KEY = /^(data|items|results|records|list|rows|content|entries|values|payload|docs|nodes|edges)$/i;
 
 const typeSig = (t: T): string =>
-  t.k === "model" || t.k === "enum" ? `${t.k}:${t.name}` : t.k === "list" ? `list<${typeSig(t.of)}>` : t.k === "map" ? `map<${t.of ? typeSig(t.of) : ""}>` : t.k;
+  t.k === "model" || t.k === "enum" ? `${t.k}:${t.name}` : t.k === "list" ? `list<${typeSig(t.of)}>` : t.k === "map" ? `map<${t.of ? typeSig(t.of) : ""}>` : t.k === "nullable" ? `${typeSig(t.of)}?` : t.k;
+
+const unwrap = (t: T): T => (t.k === "nullable" ? t.of : t);
+
+/** Keys whose values are free text even when a few samples repeat them. */
+const FREE_TEXT_KEY = /(name|title|label|text|description|message|comment|summary|content|bio|note|email|city|address|query|search|tag)s?$/i;
+/** Enum values look like constants: `draft`, `in_review`, `inReview`, `ACTIVE`. */
+const CONSTANT = /^([a-z][A-Za-z0-9_.-]*|[A-Z][A-Z0-9_.-]*)$/;
+
+/** Type names must not start with a digit (`2fa` → `N2fa`). */
+const typeName = (name: string): string => (/^\d/.test(name) ? `N${name}` : name);
+
+/** Names the target language cannot use, on top of the shared reserved words. */
+export interface Reserved {
+  types?: Iterable<string>;
+  fields?: ReadonlySet<string>;
+}
+
+const EXTRA_FIELDS: Record<Language, ReadonlySet<string>> = {
+  dart: new Set(["assert", "await", "finally", "rethrow", "with", "int", "double", "bool", "num", "identical", "fromJson"]),
+  typescript: new Set(),
+  kotlin: new Set(["typeof"]),
+  swift: new Set(["associatedtype", "defer", "fallthrough", "fileprivate", "guard", "inout", "nil", "precedencegroup", "repeat", "rethrows", "subscript"]),
+};
+
+/** Built-in and imported names a generated class would otherwise shadow or duplicate. */
+function reservedTypes(language: Language, rootName: string, method: string, route: Route): string[] {
+  switch (language) {
+    case "dart":
+      return ["CancelToken", "DateTime", "Dio", "FormatException", "Function", "Future", "JsonConverter", "JsonEnum", "JsonKey", "JsonSerializable", "List", "Map", "MapEntry", "Object", "Options", "String", `${rootName}Api`];
+    case "typescript":
+      return ["Promise", "Record", "RequestInit", `${rootName}Request`];
+    case "kotlin":
+      return ["Boolean", "Decoder", "Double", "Encoder", "JsonElement", "JsonObject", "KSerializer", "List", "Long", "Map", "PrimitiveKind", "PrimitiveSerialDescriptor", "QueryMap", "SerialName", "Serializable", "String", "Unit", `${rootName}Api`, ...(hasBody(method) ? ["Body"] : []), ...(route.params.length ? ["Path"] : [])];
+    case "swift":
+      return ["Any", "Bool", "Codable", "CodingKey", "CodingKeys", "Decoder", "Double", "Encoder", "Equatable", "HTTPURLResponse", "Int", "JSONDecoder", "JSONValue", "Self", "String", "URL", "URLComponents", "URLError", "URLQueryItem", "URLRequest", "URLSession", `${rootName}API`, ...(hasBody(method) ? ["Data"] : [])];
+  }
+}
 
 /**
  * Collect models in dependency order (children before parents).
  * `itemHint` names the items of a top-level or generic array (e.g. "Order" for orders.list).
+ * `rootName` is kept for the root itself, so a child can never take it.
  */
-export function collectModels(schema: ApilotSchema, rootName: string, itemHint?: string): { root: T; models: Model[]; enums: EnumModel[] } {
+export function collectModels(schema: ApilotSchema, rootName: string, itemHint?: string, reserved: Reserved = {}): { root: T; models: Model[]; enums: EnumModel[] } {
   const models: Model[] = [];
   const enums: EnumModel[] = [];
-  const used = new Set<string>();
+  const taken = new Set(reserved.types);
+  const used = new Set([...taken, rootName]);
   const bySig = new Map<string, string>();
 
   /** Prefer `candidate`; on a clash with a different shape use `ParentCandidate`, then numbered. */
@@ -162,17 +249,20 @@ export function collectModels(schema: ApilotSchema, rootName: string, itemHint?:
     used.add(name);
     return name;
   };
+  const nameFor = (candidate: string, parent: string, isRoot: boolean) => (isRoot && !taken.has(rootName) ? rootName : claim(candidate, parent));
+  const orNull = (s: ApilotSchema | undefined, t: T): T => (s?.nullable && t.k !== "any" ? { k: "nullable", of: t } : t);
 
-  const walk = (s: ApilotSchema | undefined, name: string, parent: string): T => {
+  const walk = (s: ApilotSchema | undefined, name: string, parent: string, key?: string, isRoot = false): T => {
     switch (s?.type) {
       case "string": {
-        if (s.format) return { k: "date" };
+        // A date-only value stays a string: a DateTime would send it back with a time.
+        if (s.format) return s.format === "date-time" ? { k: "date" } : { k: "string" };
         const values = (s.enum ?? []).filter((v): v is string => typeof v === "string" && v !== "");
-        if (values.length < 2) return { k: "string" };
+        if (values.length < 2 || (key && FREE_TEXT_KEY.test(key)) || !values.every((v) => CONSTANT.test(v))) return { k: "string" };
         const sig = `enum:${values.join("\u0000")}`;
         const existing = bySig.get(sig);
         if (existing) return { k: "enum", name: existing };
-        const enumName = claim(name, parent);
+        const enumName = nameFor(name, parent, isRoot);
         bySig.set(sig, enumName);
         enums.push({ name: enumName, values });
         return { k: "enum", name: enumName };
@@ -184,26 +274,30 @@ export function collectModels(schema: ApilotSchema, rootName: string, itemHint?:
       case "boolean":
         return { k: "bool" };
       case "array":
-        return { k: "list", of: walk(s.items, name, parent) };
+        return { k: "list", of: orNull(s.items, walk(s.items, name, parent, key)) };
       case "object": {
         const props = Object.entries(s.properties ?? {});
         if (props.length === 0) return { k: "map" };
         if (props.length >= 2 && props.every(([k]) => DYNAMIC_KEY.test(k))) {
-          const shapes = new Set(props.map(([, v]) => JSON.stringify(v)));
-          if (shapes.size === 1) return { k: "map", of: walk(props[0]![1], singular(name) === name ? `${name}Value` : singular(name), parent) };
-          return { k: "map" };
+          // One shape for all values (nulls aside) makes a typed map.
+          const typed = props.map(([, v]) => v).filter((v) => v.type);
+          const shapes = new Set(typed.map((v) => JSON.stringify({ ...v, nullable: false })));
+          if (shapes.size !== 1) return { k: "map" };
+          const of = walk(typed[0], singular(name) === name ? `${name}Value` : singular(name), parent, key);
+          return { k: "map", of: orNull({ ...typed[0]!, nullable: props.some(([, v]) => v.nullable) }, of) };
         }
         const ids = new Set<string>();
-        const fields = props.map(([key, prop]): Field => {
-          let id = identifier(key);
-          for (let i = 2; ids.has(id); i++) id = `${identifier(key)}${i}`;
+        const fields = props.map(([propKey, prop]): Field => {
+          const base = identifier(propKey, reserved.fields);
+          let id = base;
+          for (let i = 2; ids.has(id); i++) id = `${base}${i}`;
           ids.add(id);
-          return { key, name: id, type: walk(prop, childName(key, prop, itemHint), name), required: s.required.includes(key), nullable: prop.nullable || !prop.type };
+          return { key: propKey, name: id, type: walk(prop, childName(propKey, prop, itemHint), name, propKey), required: s.required.includes(propKey), nullable: prop.nullable || !prop.type };
         });
         const sig = `model:${JSON.stringify(fields.map((f) => [f.key, typeSig(f.type), f.required, f.nullable]))}`;
-        const existing = bySig.get(sig);
+        const existing = isRoot ? undefined : bySig.get(sig);
         if (existing) return { k: "model", name: existing };
-        const modelName = claim(name, parent);
+        const modelName = nameFor(name, parent, isRoot);
         bySig.set(sig, modelName);
         models.push({ name: modelName, fields });
         return { k: "model", name: modelName };
@@ -213,16 +307,17 @@ export function collectModels(schema: ApilotSchema, rootName: string, itemHint?:
     }
   };
 
-  const top = schema.type === "array" ? itemHint || `${rootName}Item` : rootName;
-  return { root: walk(schema, top, rootName), models, enums };
+  const isArray = schema.type === "array";
+  const top = isArray ? itemHint || `${rootName}Item` : rootName;
+  return { root: orNull(schema, walk(schema, top, rootName, undefined, !isArray)), models, enums };
 }
 
 /** Class name for a field's value: singular for arrays (`orders` → `Order`). */
 function childName(key: string, prop: ApilotSchema, itemHint?: string): string {
-  const base = pascal(key) || "Field";
+  const base = typeName(pascal(key)) || "Field";
   if (prop.type !== "array") return base;
   if (GENERIC_LIST_KEY.test(key) && itemHint) return itemHint;
-  const one = pascal(singular(key));
+  const one = typeName(pascal(singular(key)));
   return one && one !== base ? one : `${base}Item`;
 }
 
@@ -249,13 +344,19 @@ interface Ctx {
 }
 
 export function render(spec: EndpointSpec, language: Language, opts: RenderOptions = {}): string {
+  if (language === "dart" && opts.flavor && opts.flavor !== "freezed" && opts.flavor !== "plain") {
+    throw new Error(`Unknown Dart flavor "${opts.flavor}". Use freezed or plain.`);
+  }
   const segments = spec.id.split(/[./-]+/).filter(Boolean);
-  const rootName = pascal(segments.join("_")) || "Response";
+  const rootName = typeName(pascal(segments.join("_"))) || "Response";
   const resource = segments.length > 1 ? segments[segments.length - 2]! : segments[0] ?? "";
-  const itemHint = pascal(singular(resource)) || undefined;
-  const { root, models, enums } = collectModels(spec.schema, rootName, itemHint === rootName ? undefined : itemHint);
-  const header = `// ${GENERATED_MARKER} — DO NOT EDIT BY HAND.\n// Source: ${spec.id} (${spec.method} ${spec.url})\n// Regenerate from the Apilot panel or with \`apilot codegen ${spec.id}\`.\n`;
-  const ctx: Ctx = { spec, rootName, root, models, enums, route: splitUrl(spec.url), header };
+  const itemHint = typeName(pascal(singular(resource))) || undefined;
+  const fields = EXTRA_FIELDS[language];
+  const route = splitUrl(spec.url, fields, ARG_NAMES[language]);
+  const reserved = { types: reservedTypes(language, rootName, spec.method, route), fields };
+  const { root, models, enums } = collectModels(spec.schema, rootName, itemHint === rootName ? undefined : itemHint, reserved);
+  const header = `// ${GENERATED_MARKER} - DO NOT EDIT BY HAND.\n// Source: ${spec.id} (${spec.method} ${comment(spec.url)})\n// Regenerate from the Apilot panel or with \`apilot codegen ${spec.id}\`.\n`;
+  const ctx: Ctx = { spec: { ...spec, name: comment(spec.name) }, rootName, root, models, enums, route, header };
 
   switch (language) {
     case "dart":
@@ -269,6 +370,9 @@ export function render(spec: EndpointSpec, language: Language, opts: RenderOptio
   }
 }
 
+/** Text that is safe inside any comment: one line, nothing that opens or closes a block. */
+const comment = (text: string) => text.replace(/[\r\n]+/g, " ").replace(/\*\//g, "* /").replace(/\/\*/g, "/ *");
+
 interface Route {
   /** path segments; `param` entries are path variables */
   parts: { text?: string; param?: string }[];
@@ -276,30 +380,49 @@ interface Route {
   absolute: boolean;
 }
 
+/** Parameters and locals the generated call already uses. */
+const ARG_NAMES: Record<Language, ReadonlySet<string>> = {
+  dart: new Set(["queryParameters", "data", "options", "cancelToken", "response"]),
+  typescript: new Set(),
+  kotlin: new Set(["query", "body"]),
+  swift: new Set(["baseURL", "query", "body", "session", "components", "request", "data", "response", "http"]),
+};
+
 /** `{{baseUrl}}/orders/{{id}}` → path `/orders/{id}` with params [id]; a leading variable is the base URL. */
-function splitUrl(url: string): Route {
-  let rest = url.replace(/^\s*\{\{\s*\w+\s*\}\}/, "");
+function splitUrl(url: string, fields: ReadonlySet<string>, args: ReadonlySet<string>): Route {
+  // `{{scheme}}://{{host}}:{{port}}` is all base URL too.
+  let rest = url.replace(/^\s*\{\{\s*\w+\s*\}\}(?:(?::\/\/|:(?=\{\{|\d))[^/?#]*)?/, "");
   const absolute = /^https?:\/\//.test(rest);
   rest = rest.split("?")[0] ?? "";
   const parts: Route["parts"] = [];
-  const params: string[] = [];
+  /** URL variable → argument name: distinct variables never share one. */
+  const names = new Map<string, string>();
+  const used = new Set<string>();
   let last = 0;
   for (const m of rest.matchAll(/\{\{\s*(\w+)\s*\}\}|\{(\w+)\}/g)) {
     if (m.index! > last) parts.push({ text: rest.slice(last, m.index) });
-    const p = identifier(m[1] ?? m[2]!);
-    parts.push({ param: p });
-    if (!params.includes(p)) params.push(p);
+    const variable = m[1] ?? m[2]!;
+    let name = names.get(variable);
+    if (!name) {
+      const base = identifier(variable, fields);
+      const stem = args.has(base) ? `${base}Param` : base;
+      name = stem;
+      for (let i = 2; used.has(name); i++) name = `${stem}${i}`;
+      used.add(name);
+      names.set(variable, name);
+    }
+    parts.push({ param: name });
     last = m.index! + m[0].length;
   }
   if (last < rest.length) parts.push({ text: rest.slice(last) });
-  return { parts, params, absolute };
+  return { parts, params: [...names.values()], absolute };
 }
 
 const hasBody = (method: string) => !["GET", "HEAD", "DELETE", "OPTIONS"].includes(method.toUpperCase());
-const displayPath = (route: Route) => route.parts.map((p) => (p.param ? `{${p.param}}` : p.text)).join("");
+const displayPath = (route: Route) => comment(route.parts.map((p) => (p.param ? `{${p.param}}` : p.text)).join(""));
 
 /** Enum case identifiers, unique, plus a fallback case name that doesn't clash. */
-function enumCases(values: string[], style: "camel" | "upper", reserved: Set<string> = new Set()): { cases: { name: string; value: string }[]; unknown: string } {
+function enumCases(values: string[], style: "camel" | "upper", reserved: ReadonlySet<string> = new Set()): { cases: { name: string; value: string }[]; unknown: string } {
   const seen = new Set<string>();
   const cases = values.map((value) => {
     let name = style === "upper" ? words(value).join("_").toUpperCase() || "EMPTY" : identifier(value) === "field" && !value ? "empty" : identifier(value);
@@ -314,7 +437,10 @@ function enumCases(values: string[], style: "camel" | "upper", reserved: Set<str
   return { cases, unknown };
 }
 
-const escapeDq = (s: string) => s.replace(/["\\$]/g, "\\$&");
+const escapeNewlines = (s: string) => s.replace(/\n/g, "\\n").replace(/\r/g, "\\r");
+/** Kotlin string literal content (`$` starts a template). */
+const escapeDq = (s: string) => escapeNewlines(s.replace(/["\\$]/g, "\\$&"));
+const swiftString = (s: string) => escapeNewlines(s.replace(/["\\]/g, "\\$&"));
 
 // --- Dart ------------------------------------------------------------------
 
@@ -333,13 +459,14 @@ function dartType(t: T): string {
     case "model":
     case "enum": return t.name;
     case "list": return `List<${dartType(t.of)}${t.of.k === "any" ? "?" : ""}>`;
+    case "nullable": return `${dartType(t.of)}?`;
   }
 }
 
 function dartFrom(t: T, v: string): string {
   switch (t.k) {
     case "string": return `${v} as String`;
-    case "int": return `(${v} as num).toInt()`;
+    case "int": return `_whole(${v})`;
     case "double": return `(${v} as num).toDouble()`;
     case "bool": return `${v} as bool`;
     case "date": return `DateTime.parse(${v} as String)`;
@@ -348,13 +475,15 @@ function dartFrom(t: T, v: string): string {
     case "model": return `${t.name}.fromJson(${v} as Map<String, dynamic>)`;
     case "enum": return `${t.name}.fromJson(${v} as String)`;
     case "list": return `(${v} as List<dynamic>).map((e) => ${dartFrom(t.of, "e")}).toList()`;
+    case "nullable": return `${v} == null ? null : ${dartFrom(t.of, v)}`;
   }
 }
 
 const needsConversion = (t: T): boolean =>
-  t.k === "model" || t.k === "enum" || t.k === "date" || ((t.k === "list" || t.k === "map") && !!t.of && needsConversion(t.of));
+  t.k === "model" || t.k === "enum" || t.k === "date" || ((t.k === "list" || t.k === "map" || t.k === "nullable") && !!t.of && needsConversion(t.of));
 
 function dartTo(t: T, v: string, optional: boolean): string {
+  if (t.k === "nullable") return dartTo(t.of, v, true);
   const q = optional ? "?" : "";
   if (t.k === "model" || t.k === "enum") return `${v}${q}.toJson()`;
   if (t.k === "date") return `${v}${q}.toIso8601String()`;
@@ -364,8 +493,34 @@ function dartTo(t: T, v: string, optional: boolean): string {
 }
 
 function dartString(s: string): string {
-  return s.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\$/g, "\\$");
+  return escapeNewlines(s.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\$/g, "\\$"));
 }
+
+const hasInt = (t: T): boolean => t.k === "int" || ((t.k === "list" || t.k === "map" || t.k === "nullable") && !!t.of && hasInt(t.of));
+
+/** Dart would cut 10.99 down to 10 in silence; fail instead, as the other languages do. */
+const DART_WHOLE = `/// The samples only had whole numbers here: a decimal fails instead of being cut off.
+int _whole(Object? value) {
+  final number = value as num;
+  if (number != number.truncate()) throw FormatException('Expected a whole number, got $number');
+  return number.toInt();
+}
+
+`;
+
+/** The same rule for json_serializable, which would otherwise call toInt().
+ *  No model name has a `$` in the middle, so this can't clash with a generated class. */
+const DART_WHOLE_CONVERTER = `class _Whole$Converter implements JsonConverter<int, num> {
+  const _Whole$Converter();
+
+  @override
+  int fromJson(num json) => _whole(json);
+
+  @override
+  num toJson(int object) => object;
+}
+
+`;
 
 function dartPath(route: Route): string {
   return `'${route.parts.map((p) => (p.param ? `\${${p.param}}` : dartString(p.text!))).join("")}'`;
@@ -386,7 +541,7 @@ function dartApi({ spec, rootName, root, route }: Ctx): string {
 
   final Dio _dio;
 
-  /// ${spec.name} — ${spec.method} ${displayPath(route)}
+  /// ${spec.name} - ${spec.method} ${displayPath(route)}
   Future<${returnType}> call({
 ${args.map((a) => `    ${a},`).join("\n")}
   }) async {
@@ -403,11 +558,15 @@ ${args.map((a) => `    ${a},`).join("\n")}
 }
 
 /** The enum a field holds directly or as list items (for json_serializable's unknownEnumValue). */
-const fieldEnum = (t: T): string | undefined => (t.k === "enum" ? t.name : t.k === "list" && t.of.k === "enum" ? t.of.name : undefined);
+const fieldEnum = (t: T): string | undefined => {
+  if (t.k === "enum") return t.name;
+  const item = t.k === "list" ? unwrap(t.of) : undefined;
+  return item?.k === "enum" ? item.name : undefined;
+};
 
 /** Enhanced enum with a lookup that falls back to `unknown`; json_serializable reads `jsonValue` too. */
 function dartEnum(e: EnumModel, annotated: boolean): { code: string; unknown: string } {
-  const { cases, unknown } = enumCases(e.values, "camel", DART_ENUM_RESERVED);
+  const { cases, unknown } = enumCases(e.values, "camel", new Set([...DART_ENUM_RESERVED, ...EXTRA_FIELDS.dart]));
   const code = `${annotated ? "@JsonEnum(valueField: 'jsonValue')\n" : ""}enum ${e.name} {
 ${cases.map((c) => `  ${c.name}('${dartString(c.value)}'),`).join("\n")}
   /// A value this app version doesn't know yet.
@@ -446,7 +605,7 @@ function renderDartFreezed(ctx: Ctx): string {
     });
     return `@freezed
 abstract class ${m.name} with _$${m.name} {
-  const factory ${m.name}({
+${m.fields.some((f) => hasInt(f.type)) ? "  @_Whole$Converter()\n" : ""}  const factory ${m.name}({
 ${params.join("\n")}
   }) = _${m.name};
 
@@ -456,11 +615,13 @@ ${params.join("\n")}
   });
   const blocks = [...enumBlocks, ...classes];
   const annotated = blocks.length > 0;
+  const converter = models.some((m) => m.fields.some((f) => hasInt(f.type))) ? DART_WHOLE_CONVERTER : "";
+  const body = `${converter}${blocks.join("\n")}${blocks.length ? "\n" : ""}${dartApi(ctx)}`;
   return `${header}// ignore_for_file: invalid_annotation_target
 
 import 'package:dio/dio.dart';
 ${annotated ? "import 'package:freezed_annotation/freezed_annotation.dart';\n" : ""}
-${models.length ? `part '${base}.freezed.dart';\npart '${base}.g.dart';\n\n` : ""}${blocks.join("\n")}${blocks.length ? "\n" : ""}${dartApi(ctx)}`;
+${models.length ? `part '${base}.freezed.dart';\npart '${base}.g.dart';\n\n` : ""}${body.includes("_whole(") ? DART_WHOLE : ""}${body}`;
 }
 
 function renderDartPlain(ctx: Ctx): string {
@@ -496,10 +657,11 @@ ${m.fields.map((f) => `        '${dartString(f.key)}': ${dartTo(f.type, f.name, 
 `;
   });
   const blocks = [...enumBlocks, ...classes];
+  const body = `${blocks.join("\n")}${blocks.length ? "\n" : ""}${dartApi(ctx)}`;
   return `${header}
 import 'package:dio/dio.dart';
 
-${blocks.join("\n")}${blocks.length ? "\n" : ""}${dartApi(ctx)}`;
+${body.includes("_whole(") ? DART_WHOLE : ""}${body}`;
 }
 
 // --- TypeScript --------------------------------------------------------------
@@ -516,6 +678,7 @@ function zod(t: T): string {
     case "model":
     case "enum": return `${t.name}Schema`;
     case "list": return `z.array(${zod(t.of)})`;
+    case "nullable": return `${zod(t.of)}.nullable()`;
   }
 }
 
@@ -535,8 +698,12 @@ function renderTs(ctx: Ctx): string {
       return `export const ${m.name}Schema = z.object({\n${fields.join("\n")}\n});\nexport type ${m.name} = z.infer<typeof ${m.name}Schema>;\n`;
     }),
   ];
-  const rootIsModel = root.k === "model" && root.name === rootName;
-  if (!rootIsModel) blocks.push(`export const ${rootName}Schema = ${zod(root)};\nexport type ${rootName} = z.infer<typeof ${rootName}Schema>;\n`);
+  // A model or enum already declared under the root's name is the root: no alias.
+  const bare = unwrap(root);
+  const declared = (bare.k === "model" || bare.k === "enum") && bare.name === rootName;
+  if (!declared) blocks.push(`export const ${rootName}Schema = ${zod(root)};\nexport type ${rootName} = z.infer<typeof ${rootName}Schema>;\n`);
+  const orNull = declared && root.k === "nullable";
+  const result = orNull ? `${rootName} | null` : rootName;
 
   const fn = camel(rootName);
   const path = route.parts.map((p) => (p.param ? `\${encodeURIComponent(String(req.params.${p.param}))}` : p.text!.replace(/[`$\\]/g, "\\$&"))).join("");
@@ -551,8 +718,8 @@ export interface ${rootName}Request {
   ${bodyOpt}init?: RequestInit;
 }
 
-/** ${spec.name} — ${spec.method} ${displayPath(route)} */
-export async function ${fn}(req: ${rootName}Request): Promise<${rootName}> {
+/** ${spec.name} - ${spec.method} ${displayPath(route)} */
+export async function ${fn}(req: ${rootName}Request): Promise<${result}> {
   const url = new URL(${route.absolute ? `\`${path}\`` : `\`\${req.baseUrl.replace(/\\/$/, "")}${path}\``});
   for (const [k, v] of Object.entries(req.query ?? {})) url.searchParams.set(k, String(v));
   const res = await fetch(url, {
@@ -561,7 +728,7 @@ export async function ${fn}(req: ${rootName}Request): Promise<${rootName}> {
     headers: { Accept: "application/json",${hasBody(spec.method) ? ' ...(req.body !== undefined ? { "Content-Type": "application/json" } : {}),' : ""} ...(req.init?.headers as Record<string, string> | undefined) },${hasBody(spec.method) ? "\n    body: req.body !== undefined ? JSON.stringify(req.body) : undefined," : ""}
   });
   if (!res.ok) throw new Error(\`${spec.method.toUpperCase()} \${url.pathname} failed with \${res.status}\`);
-  return ${rootName}Schema.parse(await res.json());
+  return ${rootName}Schema${orNull ? ".nullable()" : ""}.parse(await res.json());
 }
 `.replace(/\n{3,}/g, "\n\n");
 }
@@ -580,6 +747,7 @@ function kotlinType(t: T): string {
     case "model":
     case "enum": return t.name;
     case "list": return `List<${kotlinType(t.of)}>`;
+    case "nullable": return `${kotlinType(t.of)}?`;
   }
 }
 
@@ -614,7 +782,7 @@ ${m.fields.map((f) => {
 )
 `);
   const method = spec.method.toUpperCase();
-  const path = route.parts.map((p) => (p.param ? `{${p.param}}` : p.text!)).join("").replace(/^\//, "");
+  const path = route.parts.map((p) => (p.param ? `{${p.param}}` : escapeDq(p.text!))).join("").replace(/^\//, "");
   const args = [
     ...route.params.map((p) => `@Path("${p}") ${p}: String`),
     "@QueryMap query: Map<String, String> = emptyMap()",
@@ -658,6 +826,7 @@ function swiftType(t: T): string {
     case "model":
     case "enum": return t.name;
     case "list": return `[${swiftType(t.of)}]`;
+    case "nullable": return `${swiftType(t.of)}?`;
   }
 }
 
@@ -692,9 +861,9 @@ enum JSONValue: Codable, Equatable {
 function renderSwift(ctx: Ctx): string {
   const { spec, rootName, root, models, enums, route, header } = ctx;
   const enumBlocks = enums.map((e) => {
-    const { cases, unknown } = enumCases(e.values, "camel");
+    const { cases, unknown } = enumCases(e.values, "camel", EXTRA_FIELDS.swift);
     return `enum ${e.name}: String, Codable, Equatable {
-${cases.map((c) => `    case ${c.name}${c.name !== c.value ? ` = "${c.value.replace(/["\\]/g, "\\$&")}"` : ""}`).join("\n")}
+${cases.map((c) => `    case ${c.name}${c.name !== c.value ? ` = "${swiftString(c.value)}"` : ""}`).join("\n")}
     /// A value this app version doesn't know yet.
     case ${unknown} = ""
 
@@ -705,7 +874,7 @@ ${cases.map((c) => `    case ${c.name}${c.name !== c.value ? ` = "${c.value.repl
 `;
   });
   const structs = models.map((m) => {
-    const keys = m.fields.map((f) => `        case ${f.name}${f.key !== f.name ? ` = "${f.key.replace(/["\\]/g, "\\$&")}"` : ""}`);
+    const keys = m.fields.map((f) => `        case ${f.name}${f.key !== f.name ? ` = "${swiftString(f.key)}"` : ""}`);
     return `struct ${m.name}: Codable, Equatable {
 ${m.fields.map((f) => `    let ${f.name}: ${swiftType(f.type)}${!f.required || f.nullable ? "?" : ""}${f.type.k === "date" ? " // ISO-8601" : ""}`).join("\n")}
 
@@ -717,7 +886,7 @@ ${keys.join("\n")}
   });
   const blocks = [...enumBlocks, ...structs];
   const usesAny = /JSONValue/.test(blocks.join("") + swiftType(root));
-  const path = route.parts.map((p) => (p.param ? `\\(${p.param})` : p.text!.replace(/["\\]/g, "\\$&"))).join("");
+  const path = route.parts.map((p) => (p.param ? `\\(${p.param})` : swiftString(p.text!))).join("");
   const method = spec.method.toUpperCase();
   const args = [
     ...(route.absolute ? [] : ["baseURL: URL"]),
@@ -787,8 +956,8 @@ export function pascal(s: string): string {
   return c ? c[0]!.toUpperCase() + c.slice(1) : "";
 }
 
-function identifier(key: string): string {
+function identifier(key: string, extra?: ReadonlySet<string>): string {
   let id = camel(key) || "field";
   if (/^\d/.test(id)) id = `n${id}`;
-  return RESERVED.has(id) ? `${id}Value` : id;
+  return RESERVED.has(id) || extra?.has(id) ? `${id}Value` : id;
 }

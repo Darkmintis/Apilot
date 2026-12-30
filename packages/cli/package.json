@@ -1,7 +1,7 @@
 {
   "name": "@apilot/cli",
   "version": "0.3.0",
-  "description": "Apilot CLI — run endpoints, generate code, and check API contracts from the command line.",
+  "description": "Apilot CLI - run endpoints, generate code, and check API contracts from the command line.",
   "license": "MIT",
   "type": "module",
   "bin": {

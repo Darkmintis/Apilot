@@ -80,7 +80,7 @@ export class SchemaBuilder {
     return {
       required: [],
       nullable: hasNull,
-      description: "Mixed type — needs manual review",
+      description: "Mixed type - needs manual review",
     };
   }
 

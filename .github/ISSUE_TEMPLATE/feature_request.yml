@@ -5,7 +5,7 @@ body:
     attributes:
       value: |
         Apilot is not a Postman replacement. It exists to keep the API contract, its history,
-        and the code in sync — so requests that make it a general-purpose API client are
+        and the code in sync - so requests that make it a general-purpose API client are
         likely to be declined. It helps to say which of those three you are improving.
 
   - type: textarea
@@ -28,7 +28,7 @@ body:
     id: alternatives
     attributes:
       label: Alternatives you have tried
-      description: Including how you handle this today — that usually shows the real shape of the problem.
+      description: Including how you handle this today - that usually shows the real shape of the problem.
     validations:
       required: false
 

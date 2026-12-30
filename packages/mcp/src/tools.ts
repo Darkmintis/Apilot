@@ -15,6 +15,7 @@
 import {
   importSpec,
   isToolContext,
+  runAcross,
   schemaToJsonSchema,
   singleProjectContext,
   type EndpointFile,
@@ -38,7 +39,7 @@ const endpointFields = {
   method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] },
   url: s("URL; use {{variables}}, e.g. '{{baseUrl}}/orders/{{orderId}}'."),
   query: { type: "object", additionalProperties: { type: "string" }, description: "Query parameters." },
-  headers: { type: "object", additionalProperties: { type: "string" }, description: "Request headers. Never put secret values here — use {{secretVar}}." },
+  headers: { type: "object", additionalProperties: { type: "string" }, description: "Request headers. Never put secret values here - use {{secretVar}}." },
   body: { description: "Request body: a JSON object/array (sent as JSON) or a raw string." },
   auth: {
     type: "object",
@@ -53,10 +54,10 @@ export const TOOLS = [
   { name: "list_endpoints", description: "List projects, collections, endpoints (id, project, method, url), and environments. Call this first.", inputSchema: { type: "object", properties: { collectionId: s("Optional collection filter."), project } } },
   { name: "get_endpoint", description: "Full endpoint definition plus its latest real (redacted) response. Use it instead of guessing request or response shapes.", inputSchema: { type: "object", properties: { endpointId, project }, required: ["endpointId"] } },
   { name: "add_endpoint", description: "Create an endpoint file in .apilot/collections/<collection>/ of a project.", inputSchema: { type: "object", properties: { collection: s("Collection folder, e.g. 'orders'."), project, ...endpointFields }, required: ["name", "method", "url"] } },
-  { name: "update_endpoint", description: "Change an endpoint. Only provided fields change; pass null to remove a field. Every change is recorded as a revision.", inputSchema: { type: "object", properties: { endpointId, project, ...endpointFields }, required: ["endpointId"] } },
+  { name: "update_endpoint", description: "Change an endpoint. Only provided fields change; list fields to delete in `remove`. Every change is recorded as a revision.", inputSchema: { type: "object", properties: { endpointId, project, ...endpointFields, remove: { type: "array", items: { type: "string" }, description: "Fields to remove, e.g. ['body','auth']." } }, required: ["endpointId"] } },
   { name: "delete_endpoint", description: "Delete an endpoint file (its history and snapshots are kept).", inputSchema: { type: "object", properties: { endpointId, project }, required: ["endpointId"] } },
   { name: "run_endpoint", description: "Send the real request and return the redacted response, plus a diff against the baseline when the shape changed.", inputSchema: { type: "object", properties: { endpointId, project, env }, required: ["endpointId"] } },
-  { name: "run_collection", description: "Run a collection (or everything) in order, with chaining. Returns pass/fail and breaking-change flags per endpoint.", inputSchema: { type: "object", properties: { collectionId: s("Collection to run; omit for all."), project, env } } },
+  { name: "run_collection", description: "Run a collection (or everything) in order, with chaining. Without `project` it runs in every project that has it. Returns pass/fail and breaking-change flags per endpoint.", inputSchema: { type: "object", properties: { collectionId: s("Collection to run; omit for all."), project, env } } },
   { name: "list_snapshots", description: "Saved responses for an endpoint, newest first (the baseline is flagged).", inputSchema: { type: "object", properties: { endpointId, project }, required: ["endpointId"] } },
   { name: "get_snapshot", description: "One saved (redacted) request/response.", inputSchema: { type: "object", properties: { endpointId, project, snapshotId: snapshotId("the latest") }, required: ["endpointId"] } },
   { name: "set_baseline", description: "Accept a response as the contract that future runs are compared against.", inputSchema: { type: "object", properties: { endpointId, project, snapshotId: snapshotId("the latest") }, required: ["endpointId"] } },
@@ -77,6 +78,57 @@ export const TOOLS = [
 ] as const;
 
 export type ToolName = (typeof TOOLS)[number]["name"];
+
+interface PropertySpec {
+  type?: string;
+  enum?: readonly string[];
+}
+
+/**
+ * Models often send `"false"` for a boolean or `"get"` for GET: accept what is
+ * unambiguous and name the argument when it is not, so nothing half-happens.
+ */
+function checkArgs(name: string, args: Json): Json {
+  const tool = TOOLS.find((t) => t.name === name);
+  if (!tool) return args; // reported as an unknown tool
+  const schema = tool.inputSchema as { properties: Record<string, PropertySpec>; required?: readonly string[] };
+  const out: Json = { ...args };
+  for (const key of schema.required ?? []) {
+    if (out[key] === undefined || out[key] === null || out[key] === "") throw new Error(`${name} needs "${key}".`);
+  }
+  for (const [key, spec] of Object.entries(schema.properties)) {
+    let v = out[key];
+    if (v === undefined || v === null || !spec.type) continue; // null removes a field
+    const wrong = () => new Error(`${name}: "${key}" must be ${spec.type === "object" || spec.type === "array" ? `an ${spec.type}` : `a ${spec.type}`}.`);
+    if (spec.type === "string") {
+      if (typeof v === "number" || typeof v === "boolean") v = String(v);
+      if (typeof v !== "string") throw wrong();
+      if (spec.enum) {
+        const match = spec.enum.find((e) => e.toLowerCase() === (v as string).toLowerCase());
+        if (!match) throw new Error(`${name}: "${key}" must be one of ${spec.enum.join(", ")}.`);
+        v = match;
+      }
+    } else if (spec.type === "number") {
+      if (typeof v === "string" && v.trim()) v = Number(v);
+      if (typeof v !== "number" || !Number.isFinite(v)) throw wrong();
+    } else if (spec.type === "boolean") {
+      if (v === "true" || v === "false") v = v === "true";
+      if (typeof v !== "boolean") throw wrong();
+    } else if (spec.type === "object") {
+      if (typeof v !== "object" || Array.isArray(v)) throw wrong();
+    } else if (spec.type === "array") {
+      // `after` is also accepted as a single {set: …} mapping.
+      if (typeof v !== "object") throw wrong();
+    }
+    out[key] = v;
+  }
+  return out;
+}
+
+export interface CallOptions {
+  /** The environment the user has selected for a project (the editor's choice). */
+  envFor?: (projectId: string) => string | undefined;
+}
 
 const MAX_BODY_CHARS = 60_000;
 
@@ -100,8 +152,9 @@ function pickEndpoint(args: Json): Partial<EndpointFile> {
  * every project in the workspace). Both work; the hub is what the editor and
  * the MCP server use.
  */
-export async function callTool(ctx: Workspace | ToolContext, name: string, args: Json = {}): Promise<unknown> {
+export async function callTool(ctx: Workspace | ToolContext, name: string, rawArgs: Json = {}, opts: CallOptions = {}): Promise<unknown> {
   const c: ToolContext = isToolContext(ctx) ? ctx : singleProjectContext(ctx);
+  const args = checkArgs(name, rawArgs);
   const projectId = args.project as string | undefined;
   const id = args.endpointId as string;
 
@@ -149,7 +202,7 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
           method: endpoint.method,
           url: endpoint.url,
           file: endpoint.file,
-          snapshots: c.workspace(project.id).store.list(endpoint.id).length,
+          snapshots: c.workspace(project.id).store.count(endpoint.id),
         })),
       };
     }
@@ -164,7 +217,7 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
         definition,
         revision: workspace.revisions(eid)[0]?.revision,
         latestResponse: latest ? { snapshotId: latest.id, timestamp: latest.timestamp, status: latest.status, headers: latest.headers, body: clip(latest.body) } : null,
-        hint: latest ? undefined : "No response saved yet — call run_endpoint.",
+        hint: latest ? undefined : "No response saved yet - call run_endpoint.",
       };
     }
     case "add_endpoint": {
@@ -175,7 +228,12 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
     case "update_endpoint": {
       const { ws: workspace, endpointId: eid } = endpoint();
       const { definition } = workspace.endpoint(eid);
-      return workspace.saveEndpoint({ ...definition, ...pickEndpoint(args), id: eid, label: args.label as string | undefined });
+      const next: Json = { ...definition, ...pickEndpoint(args) };
+      for (const field of Array.isArray(args.remove) ? (args.remove as string[]) : []) {
+        if (["name", "method", "url"].includes(field)) throw new Error(`"${field}" is required and can't be removed.`);
+        delete next[field];
+      }
+      return workspace.saveEndpoint({ ...(next as unknown as EndpointFile), id: eid, label: args.label as string | undefined });
     }
     case "delete_endpoint": {
       const { ws: workspace, endpointId: eid } = endpoint();
@@ -184,7 +242,7 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
     }
     case "run_endpoint": {
       const { project, ws: workspace, endpointId: eid } = endpoint();
-      const r = await workspace.run(eid, args.env as string | undefined);
+      const r = await workspace.run(eid, (args.env as string | undefined) || opts.envFor?.(project.id));
       return {
         endpointId: eid,
         project: project.id,
@@ -201,8 +259,14 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
         diffAgainstBaseline: r.diff && r.diff.changes.length ? { breaking: r.diff.breaking, summary: r.diff.summary, changes: r.diff.changes } : undefined,
       };
     }
-    case "run_collection":
-      return ws().runAll(args.collectionId as string | undefined, args.env as string | undefined);
+    case "run_collection": {
+      const { errors, ...result } = await runAcross(c, {
+        collectionId: args.collectionId as string | undefined,
+        project: projectId,
+        env: (args.env as string | undefined) || opts.envFor,
+      });
+      return errors.length ? { ...result, errors } : result;
+    }
     case "list_snapshots": {
       const { ws: workspace, endpointId: eid } = endpoint();
       return workspace.snapshots(eid);
@@ -210,7 +274,7 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
     case "get_snapshot": {
       const { ws: workspace, endpointId: eid } = endpoint();
       const snap = workspace.snapshot(eid, args.snapshotId as string | undefined);
-      return { ...snap, body: clip(snap.body) };
+      return { ...snap, request: { ...snap.request, body: clip(snap.request.body) }, body: clip(snap.body) };
     }
     case "set_baseline": {
       const { ws: workspace, endpointId: eid } = endpoint();
@@ -234,7 +298,7 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
     case "get_schema": {
       const { ws: workspace, endpointId: eid } = endpoint();
       const schema = workspace.schema(eid);
-      return { endpointId: eid, samples: workspace.store.list(eid).filter((s) => s.passed).length, schema: schemaToJsonSchema(schema) };
+      return { endpointId: eid, samples: workspace.store.list(eid).filter((s) => s.passed).length, schema: clip(schemaToJsonSchema(schema)) };
     }
     case "generate_code": {
       const { ws: workspace, endpointId: eid } = endpoint();
@@ -262,10 +326,11 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
       return { env: envName, variables: await workspace.variables(envName) };
     }
     case "set_variable": {
-      const type = (args.type as "text" | "secret" | undefined) ?? "text";
-      if (type === "secret" && args.value !== undefined) throw new Error("Secret values can't be set by tools. Declare the secret, then ask the user to enter it in the Apilot panel → Environments.");
       const workspace = ws();
       const envName = workspace.envName(args.env as string | undefined);
+      // Without a type, the variable keeps the one it has.
+      const type = (args.type as "text" | "secret" | undefined) ?? workspace.environment(envName).variables[args.name as string]?.type ?? "text";
+      if (type === "secret" && args.value !== undefined) throw new Error("Secret values can't be set by tools. Declare the secret, then ask the user to enter it in the Apilot panel → Environments.");
       await workspace.setVariable(envName, args.name as string, type, type === "text" ? String(args.value ?? "") : undefined);
       return { env: envName, name: args.name, type };
     }
@@ -275,10 +340,8 @@ export async function callTool(ctx: Workspace | ToolContext, name: string, args:
       await workspace.deleteVariable(envName, args.name as string);
       return { env: envName, deleted: args.name };
     }
-    case "create_environment": {
-      ws().createEnvironment(args.name as string, args.copyFrom as string | undefined);
-      return { created: args.name };
-    }
+    case "create_environment":
+      return { created: ws().createEnvironment(args.name as string, args.copyFrom as string | undefined) };
     case "init_project":
       return c.initProject((args.name as string | undefined) ?? "my-api", projectId);
     default:

@@ -3,6 +3,7 @@ import { FileCode2, Play, Save, Trash2, X } from "lucide-react";
 import type { EndpointAuth, EndpointFile, HttpMethod, Revision, SnapshotMeta, SnapshotRedacted } from "@apilot/core";
 import { call, confirm, unsaved } from "../api";
 import type { View } from "../App";
+import { SecretField, Secrets, pendingSecrets, useVault, type Vault } from "./Credentials";
 import { ChangesTab, CodeTab, HistoryTab, ResponseTab, SchemaTab, Spinner, VersionsTab } from "./ResultTabs";
 
 function Tabs({ tabs, active, onChange, label, className = "" }: { tabs: [string, string, number?][]; active: string; onChange: (k: string) => void; label: string; className?: string }) {
@@ -56,6 +57,9 @@ export function EndpointView(props: {
   const [shown, setShown] = useState<RunView | null>(null);
   const [busy, setBusy] = useState<"" | "run" | "save">("");
   const [error, setError] = useState("");
+  /** Set while the body editor holds text that is not valid JSON. */
+  const bodyError = useRef("");
+  const vault = useVault(env, project, version);
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   unsaved.current = dirty && (!!id || !!draft.name.trim() || draft.url !== EMPTY.url);
@@ -92,13 +96,19 @@ export function EndpointView(props: {
       setError("Give the endpoint a name.");
       return;
     }
+    if (bodyError.current) {
+      // The draft still holds the last valid body; saving or sending it would be a surprise.
+      setError("The request body is not valid JSON. Fix it, or switch the body to Raw text.");
+      setReqTab("body");
+      return;
+    }
     setBusy("save");
     try {
       const r = await call<{ id: string }>("save", { ...clean(draft), id, project, collection: id ? undefined : collection || undefined });
       setDirty(false);
       unsaved.current = false;
       setError("");
-      if (!id) setView({ kind: "endpoint", id: r.id });
+      if (!id) setView({ kind: "endpoint", id: r.id, project });
       return r.id;
     } catch (e) {
       setError((e as Error).message);
@@ -108,12 +118,13 @@ export function EndpointView(props: {
   };
 
   const send = async () => {
-    const target = dirty ? await save() : id;
+    const target = dirty || bodyError.current ? await save() : id;
     if (!target) return;
     if (!id) return; // new endpoint: the view switches to it; run from there
     setBusy("run");
     setError("");
     try {
+      await pendingSecrets.current; // a token pasted a moment ago
       const r = await call<{ snapshot: SnapshotRedacted; captured: Record<string, string>; diff?: { changes: unknown[] } }>("run", { id: target, project, env });
       setShown({ snapshot: r.snapshot, captured: r.captured });
       setResTab(r.diff?.changes.length ? "changes" : "response");
@@ -128,7 +139,7 @@ export function EndpointView(props: {
     if (!id || !(await confirm(`Delete “${draft.name || id}”?`, "Delete", `Deletes ${detail?.file ?? "the endpoint file"}.`))) return;
     await call("tool:delete_endpoint", { endpointId: id, project });
     unsaved.current = false;
-    setView({ kind: "home" });
+    setView({ kind: "home", project });
   };
 
   const onKey = (e: React.KeyboardEvent) => {
@@ -212,10 +223,34 @@ export function EndpointView(props: {
 
       <Tabs tabs={tabs} active={reqTab} onChange={setReqTab} label="Request" />
       <div className="tab-body req" role="tabpanel">
-        {reqTab === "params" && <KeyValues value={draft.query} onChange={(query) => edit({ query })} keyLabel="Parameter" />}
-        {reqTab === "headers" && <KeyValues value={draft.headers} onChange={(headers) => edit({ headers })} keyLabel="Header" />}
-        {reqTab === "auth" && <AuthEditor value={draft.auth} onChange={(auth) => edit({ auth })} />}
-        {reqTab === "body" && <BodyEditor key={detail?.revisions[0]?.revision ?? 0} value={draft.body} onChange={(body) => edit({ body })} />}
+        {reqTab === "params" && (
+          <>
+            <KeyValues value={draft.query} onChange={(query) => edit({ query })} keyLabel="Parameter" />
+            <Secrets map={draft.query} onChange={(query) => edit({ query })} vault={vault} />
+          </>
+        )}
+        {reqTab === "headers" && (
+          <>
+            <KeyValues value={draft.headers} onChange={(headers) => edit({ headers })} keyLabel="Header" />
+            <Secrets map={draft.headers} onChange={(headers) => edit({ headers })} vault={vault} />
+          </>
+        )}
+        {reqTab === "auth" && <AuthEditor value={draft.auth} onChange={(auth) => edit({ auth })} vault={vault} />}
+        {/* Stays mounted so half-typed JSON survives a look at another tab. */}
+        <div hidden={reqTab !== "body"}>
+          <BodyEditor
+            key={detail?.revisions[0]?.revision ?? 0}
+            value={draft.body}
+            onChange={(body) => edit({ body })}
+            onError={(message) => {
+              bodyError.current = message;
+              if (message) setDirty(true);
+            }}
+          />
+          {reqTab === "body" && !Array.isArray(draft.body) && (
+            <Secrets map={typeof draft.body === "string" ? { body: draft.body } : (draft.body ?? undefined)} onChange={(body) => edit({ body })} vault={vault} />
+          )}
+        </div>
         {reqTab === "tests" && <TestsEditor draft={draft} edit={edit} />}
       </div>
 
@@ -267,7 +302,7 @@ function clean(d: EndpointFile): EndpointFile {
   if (d.headers && Object.keys(d.headers).length) out.headers = d.headers;
   if (d.auth) out.auth = d.auth;
   if (d.body !== undefined && d.body !== null && d.body !== "") out.body = d.body;
-  if (d.expect?.status) out.expect = d.expect;
+  if (d.expect && Object.keys(d.expect).length) out.expect = d.expect;
   if (d.after?.length) out.after = d.after;
   // No editor for these yet: pass them through, or saving from the panel deletes them.
   if (d.mock) out.mock = d.mock;
@@ -335,7 +370,7 @@ function set(all: [string, string][], i: number, row: [string, string], realLen:
   return i === realLen ? next : next.slice(0, realLen);
 }
 
-function AuthEditor({ value, onChange }: { value?: EndpointAuth; onChange: (v: EndpointAuth | undefined) => void }) {
+function AuthEditor({ value, onChange, vault }: { value?: EndpointAuth; onChange: (v: EndpointAuth | undefined) => void; vault: Vault }) {
   const type = value?.type ?? "none";
   const pick = (t: string) =>
     onChange(
@@ -351,6 +386,9 @@ function AuthEditor({ value, onChange }: { value?: EndpointAuth; onChange: (v: E
       <input value={v} onChange={(e) => onChange({ ...value, [key]: e.target.value } as EndpointAuth)} spellCheck={false} />
     </label>
   );
+  const secret = (label: string, key: string, v: string, fallback: string) => (
+    <SecretField key={`${type}:${vault.env}`} label={label} value={v ?? ""} fallback={fallback} vault={vault} onChange={(next) => onChange({ ...value, [key]: next } as EndpointAuth)} />
+  );
   return (
     <div className="form">
       <label className="field">
@@ -363,11 +401,11 @@ function AuthEditor({ value, onChange }: { value?: EndpointAuth; onChange: (v: E
           <option value="custom">Custom headers</option>
         </select>
       </label>
-      {value?.type === "bearer" && field("Token", "token", value.token)}
+      {value?.type === "bearer" && secret("Token", "token", value.token, "authToken")}
       {value?.type === "basic" && (
         <>
           {field("Username", "username", value.username)}
-          {field("Password", "password", value.password)}
+          {secret("Password", "password", value.password, "basicPassword")}
         </>
       )}
       {value?.type === "apiKey" && (
@@ -380,35 +418,63 @@ function AuthEditor({ value, onChange }: { value?: EndpointAuth; onChange: (v: E
             </select>
           </label>
           {field("Name", "name", value.name)}
-          {field("Key", "key", value.key)}
+          {secret("Key", "key", value.key, "apiKey")}
         </>
       )}
-      {value?.type === "custom" && <KeyValues value={value.headers} onChange={(headers) => onChange({ type: "custom", headers: headers ?? {} })} keyLabel="Header" />}
+      {value?.type === "custom" && (
+        <>
+          <KeyValues value={value.headers} onChange={(headers) => onChange({ type: "custom", headers: headers ?? {} })} keyLabel="Header" />
+          <Secrets map={value.headers} onChange={(headers) => onChange({ type: "custom", headers })} vault={vault} />
+        </>
+      )}
       {type !== "none" && (
         <p className="muted small">
-          Reference secrets as <code>{"{{name}}"}</code> and enter their values under Environments. Values go to your OS keychain — never into files, git, or the AI.
+          Paste the real value. It is kept in your OS keychain, never written to files, git, or the AI.
         </p>
       )}
     </div>
   );
 }
 
-function BodyEditor({ value, onChange }: { value: EndpointFile["body"]; onChange: (v: EndpointFile["body"]) => void }) {
-  const initialMode = value === undefined || value === null || value === "" ? "none" : typeof value === "string" ? "text" : "json";
-  const [mode, setMode] = useState(initialMode);
-  const [text, setText] = useState(typeof value === "string" ? value : value ? JSON.stringify(value, null, 2) : "");
+function BodyEditor({ value, onChange, onError }: { value: EndpointFile["body"]; onChange: (v: EndpointFile["body"]) => void; onError: (message: string) => void }) {
+  const modeOf = (v: EndpointFile["body"]) => (v === undefined || v === null || v === "" ? "none" : typeof v === "string" ? "text" : "json");
+  const textOf = (v: EndpointFile["body"]) => (typeof v === "string" ? v : v ? JSON.stringify(v, null, 2) : "");
+  const [mode, setMode] = useState(() => modeOf(value));
+  const [text, setText] = useState(() => textOf(value));
   const [err, setErr] = useState("");
+  const lastSent = useRef(JSON.stringify(value ?? null));
 
+  const fail = (message: string) => {
+    setErr(message);
+    onError(message);
+  };
+  // A remount (another version) starts clean.
+  useEffect(() => () => onError(""), []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const incoming = JSON.stringify(value ?? null);
+    if (incoming === lastSent.current) return;
+    lastSent.current = incoming; // changed outside this editor, e.g. in the YAML file
+    setMode(modeOf(value));
+    setText(textOf(value));
+    fail("");
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const send = (next: EndpointFile["body"]) => {
+    lastSent.current = JSON.stringify(next ?? null);
+    fail("");
+    onChange(next);
+  };
   const update = (t: string, m = mode) => {
     setText(t);
-    if (m === "none") return onChange(undefined);
-    if (m === "text") return onChange(t);
+    if (m === "none") return send(undefined);
+    if (m === "text") return send(t);
+    let parsed;
     try {
-      onChange(t.trim() ? JSON.parse(t) : undefined);
-      setErr("");
+      parsed = t.trim() ? JSON.parse(t) : undefined;
     } catch (e) {
-      setErr(`Invalid JSON: ${(e as Error).message}`);
+      return fail(`Invalid JSON: ${(e as Error).message}`);
     }
+    send(parsed);
   };
 
   return (
@@ -436,7 +502,11 @@ function TestsEditor({ draft, edit }: { draft: EndpointFile; edit: (p: Partial<E
           type="number"
           value={draft.expect?.status ?? ""}
           placeholder="any 2xx/3xx"
-          onChange={(e) => edit({ expect: e.target.value ? { ...draft.expect, status: Number(e.target.value) } : undefined })}
+          onChange={(e) => {
+            const { status: _, ...rest } = draft.expect ?? {};
+            if (e.target.value) edit({ expect: { ...rest, status: Number(e.target.value) } });
+            else edit({ expect: Object.keys(rest).length ? rest : undefined });
+          }}
         />
       </label>
       <h3>Chaining</h3>
