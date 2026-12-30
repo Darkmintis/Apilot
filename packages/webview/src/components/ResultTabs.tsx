@@ -191,6 +191,9 @@ export function ChangesTab({ id, project, snapshots, version }: { id: string; pr
               </span>
             ))}
           </div>
+          {diff.breaking && snapshots.find((s) => s.id === diff.fromId)?.baseline && (
+            <p className="muted small">If this is expected, accept it. A field accepted as missing or null stays optional.</p>
+          )}
           <ul className="change-list">
             {LEVELS.flatMap((l) =>
               diff.changes
@@ -263,6 +266,7 @@ export function HistoryTab({ id, project, snapshots, shownId, show }: { id: stri
             <td title={s.timestamp}>{timeAgo(s.timestamp)}</td>
             <td>
               <span className={`status s${String(s.status)[0]}`}>{s.status || "ERR"}</span> {s.baseline && <span className="chip baseline">baseline</span>}
+              {s.accepted && <span className="chip" title="Accepted earlier, so its shape still counts. Delete it to forget it.">accepted</span>}
             </td>
             <td className="muted">{s.timeMs} ms</td>
             <td className="muted">{s.revision ? `v${s.revision}` : ""}</td>

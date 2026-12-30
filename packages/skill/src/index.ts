@@ -51,9 +51,11 @@ Every endpoint tool takes an optional \`project\`:
 ## When the backend changes
 1. \`run_endpoint\` (or \`run_collection\`) - each run is compared to the endpoint's **baseline**.
 2. \`diff_endpoint\` - classified changes: **breaking** (field removed, type changed, can now be null,
-   likely rename, status changed), **warning** (new enum value), non-breaking (field added, no longer null).
+   likely rename, status changed), **warning** (new enum value, whole number now a decimal),
+   non-breaking (field added, no longer null).
 3. \`impact_report\` - exact files/lines that use the changed fields. Fix only those.
-4. \`generate_code\` again, then \`set_baseline\` once the new shape is accepted.
+4. \`generate_code\` again, then \`set_baseline\` once the user accepts the new shape. A field accepted
+   as missing or null stays optional.
 
 ## Changing requests
 - \`add_endpoint\` / \`update_endpoint\` / \`delete_endpoint\`. Every edit becomes a revision:

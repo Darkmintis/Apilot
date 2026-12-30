@@ -38,6 +38,7 @@ function printDiff(diff: DiffResult): void {
   const { breaking, warning, nonBreaking, info } = diff.summary;
   console.log(`  ${breaking} breaking, ${warning} warning, ${nonBreaking} non-breaking, ${info} info`);
   for (const c of diff.changes) console.log(`  ${icon(c.level)} ${c.path} - ${c.description}`);
+  if (diff.breaking) console.log(`  If this is expected: apilot baseline ${diff.endpointId}`);
 }
 
 /** The project a command applies to. */

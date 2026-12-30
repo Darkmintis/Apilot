@@ -4,7 +4,7 @@ Command line for [Apilot](https://github.com/Darkmintis/Apilot): keep your API r
 
 - Requests are plain YAML files next to your code.
 - Every response is saved with secrets redacted.
-- A changed response is compared to the accepted **baseline** and labelled breaking, warning or safe.
+- A changed response is compared to the accepted **baseline** and labelled breaking, warning or safe. A field you accepted as missing or null stays optional.
 - Generates Dart, TypeScript, Kotlin and Swift models from real responses.
 
 ## Install
