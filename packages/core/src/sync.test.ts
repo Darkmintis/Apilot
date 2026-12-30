@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Workspace, connectSync, hasSynced, syncProject } from "../src/index";
+import { Workspace, connectSync, hasSynced, isLinkedHere, syncProject } from "../src/index";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 60_000 }); // many real git calls
 
@@ -56,6 +56,41 @@ async function connected() {
 }
 
 describe("shared sync", () => {
+  it("links two repositories with no third one, and offers the other side the sync", async () => {
+    const { base, web, shared: appRemote } = company();
+    // The app repository as it is on the server, with its code on a branch.
+    const seed = join(base, "seed");
+    mkdirSync(seed);
+    git(seed, "init", "-q");
+    writeFileSync(join(seed, "main.dart"), "void main() {}\n");
+    git(seed, "add", "-A");
+    git(seed, "commit", "-q", "-m", "app code");
+    git(seed, "push", "-q", appRemote, "HEAD:refs/heads/main");
+
+    reply = { id: 1 };
+    const ws = new Workspace(web);
+    ws.init("web");
+    const { id } = ws.saveEndpoint({ collection: "users", name: "me", method: "GET", url });
+    await connectSync(web, appRemote); // the web developer pastes the app repository's address
+
+    const app = join(base, "app-clone");
+    git(base, "clone", "-q", appRemote, app);
+    expect(await isLinkedHere(app)).toBe(true);
+    expect(await isLinkedHere(seed)).toBe(false);
+    await connectSync(app, "origin"); // what "Turn On Sync" does
+    expect(await isLinkedHere(app)).toBe(false);
+    expect(read(app, "apilot.yaml")).toContain("sync: origin");
+
+    const appWs = new Workspace(app);
+    appWs.saveEndpoint({ ...appWs.endpoint(id).definition, id, name: "Me from app" });
+    await syncProject(app);
+    await syncProject(web);
+    expect(ws.endpoint(id).definition.name).toBe("Me from app");
+    // The app's own code branch is untouched, and CI is told to ignore the other one.
+    expect(git(appRemote, "log", "--format=%s", "main").trim()).toBe("app code");
+    expect(git(appRemote, "log", "-1", "--format=%s", "apilot-sync")).toContain("[skip ci]");
+  });
+
   it("gives the other repository the endpoints and accepted responses, and nothing else", async () => {
     const { shared, web, app, appWs, id, file } = await connected();
     expect(read(app, file)).toBe(read(web, file));

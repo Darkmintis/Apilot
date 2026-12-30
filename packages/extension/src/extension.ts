@@ -27,6 +27,7 @@ import {
   connectSync,
   discoverProjects,
   hasSynced,
+  isLinkedHere,
   syncProject,
   syncUrl,
   type DiffResult,
@@ -204,8 +205,25 @@ class ApilotExtension implements vscode.Disposable {
   /** Keep shared projects current: on open, after edits and every two minutes. */
   private async syncShared(manual = false): Promise<void> {
     const shared = this.hub.projects.filter((p) => p.hasApilot && syncUrl(p.root));
-    if (manual && !shared.length) return void vscode.window.showInformationMessage("Nothing is shared yet. Run “Apilot: Share with Other Repositories”.");
+    if (manual && !shared.length) return void vscode.window.showInformationMessage("Nothing is linked yet. Run “Apilot: Link Another Repository”.");
     for (const p of shared) await this.syncOne(p, manual);
+    for (const p of this.hub.projects) if (await isLinkedHere(p.root)) this.offerLink(p);
+  }
+
+  /** Another repository linked to this one, so nothing has to be typed here. */
+  private offerLink(p: ProjectEntry): void {
+    if (this.askedToSync.has(p.root)) return;
+    this.askedToSync.add(p.root);
+    void vscode.window
+      .showInformationMessage(`Another repository shares its Apilot endpoints with "${p.name}". Keep them in sync here?`, "Turn On Sync")
+      .then(async (pick) => {
+        if (!pick) return;
+        try {
+          await this.connect(p, "origin");
+        } catch (err) {
+          vscode.window.showErrorMessage(`Apilot: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      });
   }
 
   private async syncOne(p: ProjectEntry, manual: boolean): Promise<void> {
@@ -236,22 +254,25 @@ class ApilotExtension implements vscode.Disposable {
     if (!this.folders.length) throw new Error("Open a folder to use Apilot.");
     const project = this.activeProject();
     const address = await vscode.window.showInputBox({
-      title: `Share "${project.name}" with your other repositories`,
-      prompt: "Address of a git repository your whole team can push to. Give the same one in each repository.",
-      placeHolder: "git@github.com:company/api.git",
+      title: `Link "${project.name}" with another repository`,
+      prompt: "Paste the other repository's address, such as your app repository. Apilot only uses a branch there called apilot-sync.",
+      placeHolder: "git@github.com:company/app.git",
       value: syncUrl(project.root),
       ignoreFocusOut: true,
     });
-    if (!address?.trim()) return;
+    if (address?.trim()) await this.connect(project, address);
+  }
+
+  private async connect(project: ProjectEntry, address: string): Promise<void> {
     const r = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: "Apilot: connecting…" },
       () => connectSync(project.root, address)
     );
     this.rediscover(true);
     this.refresh();
-    vscode.window.showInformationMessage(
-      `Apilot is now in sync (${r.received.length} received, ${r.sent.length} sent). Commit ${r.untracked ? "the changes under .apilot" : ".apilot/apilot.yaml and .apilot/.gitignore"} so your team gets it.`
-    );
+    // With "origin" a teammate is offered the same thing, so there is nothing they need from this commit.
+    const next = address === "origin" ? "" : ` Commit ${r.untracked ? "the changes under .apilot" : ".apilot/apilot.yaml and .apilot/.gitignore"} so your team gets it.`;
+    vscode.window.showInformationMessage(`Apilot is now in sync (${r.received.length} received, ${r.sent.length} sent).${next}`);
   }
 
   config<T>(key: string): T | undefined {

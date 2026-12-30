@@ -4,7 +4,10 @@
  * repository everyone can reach. There is no server: it is plain git, with each
  * developer's own credentials.
  *
- * `sync: <git address>` in `.apilot/apilot.yaml` is all a code repository
+ * Two repositories are linked without a third one: one of them names the other in
+ * `sync: <git address>` in `.apilot/apilot.yaml`, and the branch lives there. The
+ * repository that holds the branch just says `sync: origin`, and is offered that
+ * as soon as the branch shows up in it. That line is all a code repository
  * commits. The git data of the sync lives in the user's home folder, so nothing
  * a cloned repository contains can reconfigure it.
  *
@@ -77,8 +80,17 @@ const readLines = (file: string) => (existsSync(file) ? lines(readFileSync(file,
 /** A token written into the address must not reach an error message. */
 const hideCredentials = (text: string) => text.replace(/\/\/[^/@\s]+@/g, "//");
 
-/** A folder path is meant from the project, not from where git happens to run. */
-const address = (root: string, url: string) => (existsSync(resolve(root, url)) ? resolve(root, url) : url);
+/** `origin` is the project's own repository. A folder path is meant from the project, not from where git happens to run. */
+async function address(root: string, url: string): Promise<string> {
+  if (url === "origin") return git(root, ["remote", "get-url", "origin"]);
+  return existsSync(resolve(root, url)) ? resolve(root, url) : url;
+}
+
+/** Someone linked another repository to this one: the branch is already here. No network. */
+export async function isLinkedHere(root: string): Promise<boolean> {
+  if (syncUrl(root)) return false;
+  return git(root, ["rev-parse", "-q", "--verify", `refs/remotes/origin/${BRANCH}`]).then(() => true, () => false);
+}
 
 function checkUrl(url: string): void {
   if (url.startsWith("-")) throw new Error(`"${url}" is not a git address.`);
@@ -134,6 +146,7 @@ async function sync(root: string, interactive?: boolean): Promise<SyncResult> {
   const apilot = join(root, ".apilot");
   const dir = syncDir(root, url);
   mkdirSync(apilot, { recursive: true });
+  const remoteAddress = await address(root, url);
   const repo = (...args: string[]) => git(apilot, ["--git-dir", dir, "--work-tree", apilot, ...args], interactive);
   const has = (ref: string) => repo("rev-parse", "-q", "--verify", ref).then(() => true, () => false);
   const tracked = (path: string) => repo("ls-files", "--", path).then(Boolean);
@@ -148,9 +161,9 @@ async function sync(root: string, interactive?: boolean): Promise<SyncResult> {
     const settings = [["core.autocrlf", "false"], ["commit.gpgsign", "false"], ["core.hooksPath", join(dir, "hooks")]];
     if (!(await repo("config", "user.email").catch(() => ""))) settings.push(["user.name", "Apilot"], ["user.email", "apilot@localhost"]);
     for (const [key, value] of settings) await repo("config", key!, value!);
-    await repo("remote", "add", "origin", address(root, url));
-  } else if (remoteUrl !== address(root, url)) {
-    await repo("remote", "set-url", "origin", address(root, url));
+    await repo("remote", "add", "origin", remoteAddress);
+  } else if (remoteUrl !== remoteAddress) {
+    await repo("remote", "set-url", "origin", remoteAddress);
   }
   if (existsSync(join(dir, "rebase-merge"))) await repo("rebase", "--abort"); // a sync that was killed
 
@@ -192,7 +205,8 @@ async function sync(root: string, interactive?: boolean): Promise<SyncResult> {
     const expected = expectedResponses(apilot);
     if (expected.length) await repo("add", "-f", "--", ...expected);
     const staged = lines(await repo("diff", "--cached", "--name-only"));
-    if (staged.length || !(await has("HEAD"))) await repo("commit", "-q", "--allow-empty", "-m", "apilot sync");
+    // The branch holds no code, so CI in that repository must not try to build it.
+    if (staged.length || !(await has("HEAD"))) await repo("commit", "-q", "--allow-empty", "-m", "apilot sync [skip ci]");
     staged.forEach((f) => sent.add(f));
 
     if (remote) {
@@ -245,7 +259,7 @@ export async function connectSync(root: string, url: string): Promise<SyncResult
   url = url.trim();
   checkUrl(url);
   mkdirSync(root, { recursive: true });
-  await git(root, ["ls-remote", address(root, url)], true); // fail here, before anything is changed
+  await git(root, ["ls-remote", await address(root, url)], true); // fail here, before anything is changed
 
   const apilot = join(root, ".apilot");
   const file = join(apilot, "apilot.yaml");

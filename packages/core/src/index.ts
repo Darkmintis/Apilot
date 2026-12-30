@@ -55,6 +55,6 @@ export {
   type ToolContext,
   type DiscoverOptions,
 } from "./projects.js";
-export { syncProject, connectSync, syncUrl, hasSynced, type SyncResult } from "./sync.js";
+export { syncProject, connectSync, syncUrl, hasSynced, isLinkedHere, type SyncResult } from "./sync.js";
 export { summarizeWatch, watchMessage, isDue, type WatchSummary } from "./watch.js";
 export { startMockServer, matchRoute, routeSegments, mockReply, type MockHandle, type MockOptions, type MockLogEntry } from "./mock.js";

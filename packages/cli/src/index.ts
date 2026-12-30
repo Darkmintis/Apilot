@@ -12,7 +12,7 @@ import { Command } from "commander";
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
-import { ProjectHub, Workspace, connectSync, importSpec, referencedVars, runAcross, syncProject, syncUrl, type AcrossResult, type DiffResult, type ImportSource, type ProjectEntry, type SyncResult } from "@darkmintis/apilot-core";
+import { ProjectHub, Workspace, connectSync, importSpec, isLinkedHere, referencedVars, runAcross, syncProject, syncUrl, type AcrossResult, type DiffResult, type ImportSource, type ProjectEntry, type SyncResult } from "@darkmintis/apilot-core";
 import { LANGUAGES, generate, writeGenerated } from "@darkmintis/apilot-codegen";
 import { writeAiFiles } from "@darkmintis/apilot-skill";
 
@@ -211,7 +211,7 @@ program
 
 program
   .command("sync [address]")
-  .description("Share endpoints with your other repositories through a git address (give it once)")
+  .description("Link another repository (give its address once) so both keep the same endpoints")
   .action(action(async (address?: string) => {
     if (address) {
       const r = await connectSync(root, address);
@@ -219,8 +219,9 @@ program
       console.log(`Commit ${r.untracked ? "the changes under .apilot" : ".apilot/apilot.yaml and .apilot/.gitignore"} so your team gets it.`);
       return;
     }
+    if (await isLinkedHere(root)) return synced("this project", await connectSync(root, "origin"));
     const shared = initialized().filter((p) => syncUrl(p.root));
-    if (!shared.length) throw new Error("Nothing is shared yet. Run: apilot sync <git address>");
+    if (!shared.length) throw new Error("Nothing is linked yet. Run: apilot sync <the other repository's address>");
     for (const p of shared) synced(p.id, await syncProject(p.root, { interactive: true }));
   }, false));
 
