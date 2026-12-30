@@ -223,6 +223,8 @@ export interface SnapshotMeta {
   passed: boolean;
   revision?: number;
   baseline: boolean;
+  /** an earlier baseline: its shape is still accepted */
+  accepted?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -299,6 +301,8 @@ export interface ApilotSchema {
   /** strings only: every sample was an ISO-8601 date or date-time */
   format?: "date" | "date-time";
   nullable: boolean;
+  /** an accepted response lacked this property */
+  optional?: boolean;
   description?: string;
 }
 

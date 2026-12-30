@@ -160,3 +160,57 @@ describe("Differ", () => {
     expect(result.changes.find((c) => c.kind === "errorShapeChanged")).toBeUndefined();
   });
 });
+
+describe("Differ with earlier accepted responses", () => {
+  const differ = new Differ();
+  const diff = (accepted: unknown[], baseline: unknown, latest: unknown) =>
+    differ.diff({ endpointId: "u", accepted: accepted.map((b) => makeSnapshot("u", b)), from: makeSnapshot("u", baseline), to: makeSnapshot("u", latest) });
+  const full = { id: 1, nickname: "al", tags: [{ name: "a" }] };
+
+  it("treats a field that was accepted as missing or null as optional from then on", () => {
+    for (const other of [{ id: 1, tags: [] }, { id: 1, nickname: null, tags: [] }]) {
+      expect(diff([full], other, full).changes).toEqual([]);
+      expect(diff([full], other, other).changes).toEqual([]);
+    }
+    expect(diff([{ id: 1, nickname: null, tags: [] }], full, { id: 1, nickname: null, tags: [] }).changes).toEqual([]);
+  });
+
+  it("watches a field that first appears in an accepted response, such as after a rename", () => {
+    expect(diff([{ id: 1, name: "a" }], { id: 1, fullName: "a" }, { id: 1 }).changes).toMatchObject([{ path: "$.fullName", kind: "fieldRemoved" }]);
+  });
+
+  it("remembers the type of a field that was later accepted as missing or null", () => {
+    for (const other of [{ id: 1, tags: [] }, { id: 1, nickname: null, tags: [] }]) {
+      expect(diff([full], other, { ...full, nickname: 42 }).changes).toMatchObject([{ path: "$.nickname", kind: "fieldTypeChanged" }]);
+    }
+  });
+
+  it("still reports a real break after variations were accepted", () => {
+    const result = diff([full], { id: 1, tags: [] }, { nickname: "al", tags: [{ name: 5 }] });
+    expect(result.breaking).toBe(true);
+    expect(result.changes.map((c) => `${c.path} ${c.kind}`).sort()).toEqual(["$.id fieldRemoved", "$.tags[].name fieldTypeChanged"]);
+  });
+
+  it("takes the new type once a type change is accepted", () => {
+    expect(diff([{ id: 1 }], { id: "1" }, { id: "2" }).changes).toEqual([]);
+    expect(diff([{ id: 1 }], { id: "1" }, { id: 2 }).breaking).toBe(true);
+  });
+
+  it("does not report a list field removed when some items never had it", () => {
+    const some = [{ id: 1, tag: "a" }, { id: 2 }];
+    expect(differ.diff({ endpointId: "u", from: makeSnapshot("u", some), to: makeSnapshot("u", [{ id: 3 }]) }).changes).toEqual([]);
+  });
+
+  it("warns, without failing, when a whole number first arrives as a decimal", () => {
+    const result = differ.diff({ endpointId: "u", from: makeSnapshot("u", { price: 20 }), to: makeSnapshot("u", { price: 19.5 }) });
+    expect(result.breaking).toBe(false);
+    expect(result.changes).toMatchObject([{ path: "$.price", level: "warning" }]);
+    expect(diff([{ price: 20 }], { price: 19.5 }, { price: 20 }).changes).toEqual([]);
+  });
+
+  it("accepts an earlier success status again, but never an earlier error", () => {
+    const at = (status: number) => makeSnapshot("u", {}, status);
+    expect(differ.diff({ endpointId: "u", accepted: [at(200)], from: at(201), to: at(200) }).changes).toEqual([]);
+    expect(differ.diff({ endpointId: "u", accepted: [at(500)], from: at(200), to: at(500) }).breaking).toBe(true);
+  });
+});

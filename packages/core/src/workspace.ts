@@ -395,9 +395,7 @@ export class Workspace {
     const snapshot = this.store.save(raw, secretValues, revision);
     const baseline = this.store.baseline(id);
     if (!baseline && snapshot.passed) this.store.setBaseline(id, snapshot.id);
-    const diff = baseline && baseline.id !== snapshot.id
-      ? this.differ.diff({ endpointId: id, from: baseline, to: snapshot })
-      : undefined;
+    const diff = baseline && baseline.id !== snapshot.id ? this.compare(id, baseline, snapshot) : undefined;
 
     return { endpointId: id, env, snapshot, diff, captured };
   }
@@ -513,7 +511,13 @@ export class Workspace {
     const to = toId ?? list[0]?.id;
     const from = fromId ?? list.find((s) => s.baseline)?.id ?? list.find((s) => s.id !== to)?.id;
     if (!to || !from) throw new Error(`"${id}" needs at least two snapshots to compare. Run it again after the backend changes.`);
-    return this.differ.diff({ endpointId: id, from: this.snapshot(id, from), to: this.snapshot(id, to) });
+    return this.compare(id, this.snapshot(id, from), this.snapshot(id, to));
+  }
+
+  /** Against the baseline, everything accepted before it still counts. */
+  private compare(id: string, from: SnapshotRedacted, to: SnapshotRedacted): DiffResult {
+    const accepted = from.id === this.store.baselineId(id) ? this.store.accepted(id) : [];
+    return this.differ.diff({ endpointId: id, from, to, accepted });
   }
 
   /** Response schema learned from every successful snapshot (optional/nullable fields included). */

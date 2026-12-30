@@ -268,6 +268,27 @@ describe("history, captures and baselines", () => {
     await expect(ws.run(id)).rejects.toThrow(/damaged/);
   });
 
+  it("remembers every accepted response, and forgets one when it is deleted", async () => {
+    const { ws } = await setup();
+    const { id } = ws.saveEndpoint({ collection: "a", name: "x", method: "GET", url: "{{baseUrl}}/x" });
+    const run = async (body: unknown) => ((reply = body), (await ws.run(id)).diff);
+    const full = { id: 1, nickname: "al" };
+    await run(full);
+    // Not accepted: it must keep being reported, however often it comes back.
+    expect((await run({ id: 1 }))?.breaking).toBe(true);
+    expect((await run({ id: 1 }))?.breaking).toBe(true);
+    const first = ws.snapshots(id).find((s) => s.baseline)!.id;
+    ws.setBaseline(id);
+    expect((await run(full))?.changes).toEqual([]);
+    for (let i = 0; i < 25; i++) await run({ id: 1 }); // more than the history keeps
+    expect(ws.snapshots(id).find((s) => s.id === first)?.accepted).toBe(true);
+    expect((await run(full))?.changes).toEqual([]);
+    expect(ws.diff(id).changes).toEqual([]);
+
+    ws.deleteSnapshot(id, first);
+    expect((await run(full))?.changes).toMatchObject([{ path: "$.nickname", kind: "fieldAdded" }]);
+  });
+
   it("masks tokens in app links and keeps the link readable", () => {
     const redact = (v: string) => new Redactor({ secretValues: {} }).redactString(v);
     expect(redact("com.example.app:/redirect?access_token=abc&s=1")).toBe("com.example.app:/redirect?access_token=\u27e6REDACTED\u27e7&s=1");
