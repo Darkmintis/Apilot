@@ -226,6 +226,20 @@ describe("import: Postman", () => {
     expect(auth).toEqual({ "/a": "Bearer COLL-111111", "/b": "Bearer FOLD-222222", "/c": "Bearer REQ-333333", "/d": undefined, "/e": undefined });
   });
 
+  it("keeps credentials in path and GraphQL variables out of files", async () => {
+    const { ws, root } = setup();
+    await importAndRun(ws, "postman", JSON.stringify({
+      info: { name: "c" },
+      item: [
+        { name: "r", request: { method: "GET", url: { raw: `${H}/reset/:token`, variable: [{ key: "token", value: "PATH-SECRET-1" }] } } },
+        { name: "g", request: { method: "POST", url: `${H}/graphql`, body: { mode: "graphql", graphql: { query: "query { me }", variables: '{"password":"GQL-SECRET-2","who":"ann"}' } } } },
+      ],
+    }));
+    expect(seen.map((s) => s.url)).toContain("/reset/PATH-SECRET-1");
+    expect(seen.find((s) => s.url === "/graphql")!.body).toContain("GQL-SECRET-2");
+    expect(disk(root)).not.toMatch(/PATH-SECRET-1|GQL-SECRET-2/);
+  });
+
   it("fills :path variables and keeps secret variables out of files", async () => {
     const { ws, root } = setup();
     await importAndRun(ws, "postman", JSON.stringify({

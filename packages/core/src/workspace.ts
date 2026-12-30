@@ -28,7 +28,7 @@ import type {
 } from "./types.js";
 import { NodeFileResolver, Registry, parseEndpointFile, parseEnvironmentFile, readYaml } from "./file-format.js";
 import { interpolate, referencedVars, VariableError } from "./variables.js";
-import { Redactor, isSecretVariable } from "./redaction.js";
+import { Redactor, isSecretVariable, maskDefinition, unmaskDefinition } from "./redaction.js";
 import { RequestRunner } from "./runner.js";
 import { SnapshotStore } from "./snapshots.js";
 import { Differ } from "./differ.js";
@@ -240,7 +240,8 @@ export class Workspace {
   /** A new endpoint must not inherit the responses and baseline of a deleted one with the same id. */
   private setAside(id: string): void {
     const dir = join(this.apilotDir, "snapshots", ...id.split("/"));
-    if (!existsSync(dir)) return;
+    // Only a deleted endpoint has history. Without it these were captured from an app, waiting to be defined.
+    if (!existsSync(dir) || !existsSync(this.historyDir(id))) return;
     const local = join(this.apilotDir, ".local", "old-snapshots");
     mkdirSync(local, { recursive: true });
     renameSync(dir, join(local, `${id.replace(/\//g, "_")}-${Date.now()}`));
@@ -340,7 +341,7 @@ export class Workspace {
     const marker = this.store.brokenBaseline(id);
     if (marker) {
       // Re-baselining here would silently accept whatever the API returns now.
-      throw new Error(`The baseline marker ${relative(this.root, marker).split(sep).join("/")} points to no saved response (merge conflict?). Fix or delete it.`);
+      throw new Error(`The baseline marker ${relative(this.root, marker).split(sep).join("/")} points to a missing or damaged response (merge conflict?). Fix or delete it.`);
     }
     const { definition } = this.endpoint(id);
     const def = this.withFolderDefaults(id, definition);
@@ -533,13 +534,14 @@ export class Workspace {
     return readdirSync(dir)
       .filter((f) => /^\d+\.yaml$/.test(f))
       .map((f) => parseYaml(readFileSync(join(dir, f), "utf-8")) as Revision)
+      .map((rev) => ({ ...rev, definition: maskDefinition(rev.definition) })) // older versions saved them as typed
       .sort((a, b) => b.revision - a.revision);
   }
 
   /** Record the current definition as a new revision if it changed. Returns the current revision number. */
   recordRevision(id: string, label?: string): number {
     const { definition } = this.endpoint(id);
-    const current = normalizeEndpoint(definition);
+    const current = maskDefinition(normalizeEndpoint(definition)); // history is committed
     const [latest] = this.revisions(id);
     if (latest && JSON.stringify(normalizeEndpoint(latest.definition)) === JSON.stringify(current)) return latest.revision;
 
@@ -568,7 +570,13 @@ export class Workspace {
   restoreRevision(id: string, revision: number): number {
     const rev = this.revisions(id).find((r) => r.revision === revision);
     if (!rev) throw new Error(`Revision ${revision} not found for ${id}.`);
-    return this.saveEndpoint({ ...rev.definition, id, label: `Restored v${revision}` }).revision;
+    let current: EndpointFile | undefined;
+    try {
+      current = this.endpoint(id).definition;
+    } catch {
+      /* restoring over a broken file */
+    }
+    return this.saveEndpoint({ ...unmaskDefinition(rev.definition, current), id, label: `Restored v${revision}` }).revision;
   }
 
   // -------------------------------------------------------------------------

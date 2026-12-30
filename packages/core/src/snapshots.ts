@@ -110,10 +110,10 @@ export class SnapshotStore {
     }
   }
 
-  /** The marker's path when it exists but names no saved response. */
+  /** The marker's path when it exists but names no readable response. */
   brokenBaseline(endpointId: string): string | undefined {
     const marker = join(this.dir(endpointId), "baseline");
-    return existsSync(marker) && this.baselineId(endpointId) === undefined ? marker : undefined;
+    return existsSync(marker) && !this.baseline(endpointId) ? marker : undefined;
   }
 
   baseline(endpointId: string): SnapshotRedacted | undefined {

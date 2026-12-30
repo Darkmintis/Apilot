@@ -494,7 +494,8 @@ function fromPostman(doc: any, collection: string | undefined, ctx: Ctx): Draft[
       if (urlPart && !urlPart.startsWith("{{") && !/^[a-z][a-z0-9+.-]*:\/\//i.test(urlPart)) urlPart = withScheme(urlPart);
       urlPart = urlPart.replace(/\/:([A-Za-z_][\w-]*)/g, (_, name: string) => {
         const value = String(r.url?.variable?.find((v: any) => v.key === name)?.value ?? "");
-        return `/{{${ctx.has(varName(name)) && !value ? varName(name) : ctx.claim("text", name, value)}}}`;
+        const kind = isSecretVariable(name) ? "secret" : "text";
+        return `/{{${ctx.has(varName(name)) && !value ? varName(name) : ctx.claim(kind, name, value)}}}`;
       });
 
       const listed: [string, string][] = ((typeof r.url === "object" ? r.url?.query : undefined) ?? [])
@@ -522,7 +523,8 @@ function fromPostman(doc: any, collection: string | undefined, ctx: Ctx): Draft[
         if (!hasHeader(headers, "content-type")) headers["Content-Type"] = "application/x-www-form-urlencoded";
         body = secretBody(form, headers, ctx);
       } else if (mode === "graphql") {
-        body = { query: refs(r.body.graphql?.query ?? ""), variables: tryJson(refs(r.body.graphql?.variables ?? "")) ?? {} };
+        const variables = secretBody(refs(r.body.graphql?.variables ?? "") || null, {}, ctx);
+        body = { query: refs(r.body.graphql?.query ?? ""), variables: (typeof variables === "string" ? tryJson(variables) : variables) ?? {} };
       } else if (mode) ctx.notes.add(`"${item.name}": ${mode} bodies are not supported yet; body skipped.`);
 
       const own = auth(r.auth);
@@ -611,7 +613,7 @@ function fromOpenApi(doc: any, collection: string | undefined, ctx: Ctx): Draft[
         return String(p.example ?? deref(firstValue(p.examples))?.value ?? schema?.example ?? schema?.default ?? p.default ?? schema?.enum?.[0] ?? p.enum?.[0] ?? "");
       };
       for (const p of params) {
-        if (p.in === "path" && !ctx.has(varName(p.name))) ctx.claim("text", p.name, sample(p));
+        if (p.in === "path" && !ctx.has(varName(p.name))) ctx.claim(isSecretVariable(p.name) ? "secret" : "text", p.name, sample(p));
         if (p.in === "query" && p.required) query[p.name] = sample(p);
         if (p.in === "header" && p.required && !/^(authorization|content-type|accept)$/i.test(p.name)) headers[p.name] = sample(p);
         if (p.in === "cookie" && p.required) ctx.notes.add(`Cookie parameter "${p.name}" was not imported; add a Cookie header.`);

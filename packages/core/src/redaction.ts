@@ -11,6 +11,8 @@
  * Performance: single pass; O(n) in the number of redaction targets.
  */
 
+import type { EndpointFile } from "./types.js";
+
 export interface RedactionOptions {
   /** secret values keyed by their variable name. Never logged. */
   secretValues: Record<string, string>;
@@ -43,6 +45,76 @@ export function isSecretBodyKey(name: string): boolean {
 /** Variable or body field names that should be handled as secrets. */
 export function isSecretVariable(name: string): boolean {
   return /(password|passwd|pwd|secret|secret[-_]?key|token|api[-_]?key|authorization|credentials|private[-_]?key|access[-_]?key|stripe[-_]?key|session([-_]?id)?|jwt|cookie)$/i.test(name);
+}
+
+/** What stands in for a typed-in credential wherever a definition is copied. */
+export const MASKED = "⟦REDACTED⟧";
+
+const isSecretField = (name: string) => isSecretBodyKey(name) || /(authorization|credentials|cookie|jwt|session[-_]?id|stripe[-_]?key)$/i.test(name);
+
+/**
+ * Visit every place in a request definition that holds a credential. `slot`
+ * names the place; `name` is a variable that could hold it.
+ */
+function mapCredentials(def: EndpointFile, visit: (value: string, slot: string, name: string) => string): EndpointFile {
+  const seen = new Map<string, number>();
+  const at = (value: string, slot: string, name: string) => {
+    if (!value) return value;
+    const n = seen.get(slot) ?? 0;
+    seen.set(slot, n + 1);
+    return visit(value, `${slot}#${n}`, name.replace(/\W+(\w)/g, (_, c: string) => c.toUpperCase()));
+  };
+  const record = (map: Record<string, string>, kind: string, secret: (key: string) => boolean) =>
+    Object.fromEntries(Object.entries(map).map(([k, v]) => [k, secret(k) && typeof v === "string" ? at(v, `${kind}:${k.toLowerCase()}`, k) : v]));
+  const walk = (node: unknown, slot: string, key: string): unknown => {
+    if (Array.isArray(node)) return node.map((v, i) => walk(v, `${slot}.${i}`, key));
+    if (node && typeof node === "object") return Object.fromEntries(Object.entries(node).map(([k, v]) => [k, walk(v, `${slot}.${k}`, k)]));
+    return typeof node === "string" && isSecretField(key) ? at(node, slot, key) : node;
+  };
+
+  const out: EndpointFile = { ...def };
+  out.url = (def.url ?? "")
+    .replace(/(\/\/[^/?#:]*:)([^/?#]+)@/, (_, head: string, password: string) => `${head}${at(password, "url:@", "password")}@`)
+    .replace(/([?&])([^=&#]+)=([^&#]*)/g, (whole, sep: string, key: string, value: string) =>
+      isSecretQueryKey(key) ? `${sep}${key}=${at(value, `url:${key}`, key)}` : whole
+    );
+  if (def.query) out.query = record(def.query, "query", isSecretQueryKey);
+  if (def.headers) out.headers = record(def.headers, "header", isSecretHeader);
+
+  const auth = def.auth;
+  if (auth?.type === "bearer") out.auth = { ...auth, token: at(auth.token, "auth:bearer", "authToken") };
+  else if (auth?.type === "apiKey") out.auth = { ...auth, key: at(auth.key, "auth:apiKey", "apiKey") };
+  else if (auth?.type === "basic") {
+    // `-u sk_live_x:` - with no password, the user name is the key
+    out.auth = auth.password
+      ? { ...auth, password: at(auth.password, "auth:basic", "basicPassword") }
+      : { ...auth, username: at(auth.username, "auth:user", "basicUser") };
+  } else if (auth?.type === "custom") out.auth = { ...auth, headers: record(auth.headers ?? {}, "auth", isSecretHeader) };
+
+  if (typeof def.body === "string") {
+    let body = def.body.replace(/"((?:[^"\\]|\\.)*)"(\s*:\s*)"((?:[^"\\]|\\.)*)"/g, (whole, key: string, colon: string, value: string) =>
+      isSecretField(key) ? `"${key}"${colon}"${at(value, `body:${key}`, key)}"` : whole
+    );
+    if (/^[^=&\s{<"]+=/.test(body)) {
+      body = body.replace(/(^|&)([^=&]+)=([^&]*)/g, (whole, sep: string, key: string, value: string) =>
+        isSecretField(key) ? `${sep}${key}=${at(value, `body:${key}`, key)}` : whole
+      );
+    }
+    out.body = body;
+  } else if (def.body) out.body = walk(def.body, "body", "") as EndpointFile["body"];
+  return out;
+}
+
+/** A definition that is safe to copy into history: `{{references}}` stay, typed-in credentials don't. */
+export function maskDefinition(def: EndpointFile): EndpointFile {
+  return mapCredentials(def, (value) => (value.includes("{{") ? value : MASKED));
+}
+
+/** An old revision, with the credentials the current definition uses. */
+export function unmaskDefinition(old: EndpointFile, current?: EndpointFile): EndpointFile {
+  const now = new Map<string, string>();
+  if (current) mapCredentials(current, (value, slot) => (now.set(slot, value), value));
+  return mapCredentials(old, (value, slot, name) => (value === MASKED ? now.get(slot) ?? `{{${name}}}` : value));
 }
 
 /** A secret as it can appear on the wire: raw, URL encoded, form encoded or inside JSON. */
@@ -106,7 +178,8 @@ export class Redactor {
    */
   redactUrl(value: string): string {
     // Cheap test first: parsing every string of a large response as a URL takes seconds.
-    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return value;
+    // `scheme://...`, or an app link such as `com.example.app:/callback?access_token=...`
+    if (!/^[a-z][a-z0-9+.-]*:(\/\/|\S*\?)/i.test(value)) return value;
     if (/^[^/?#]*\/\/[^/?#]*:[^/?#]*@/.test(value)) value = value.replace(/(\/\/[^/?#:]*:)[^/?#]*@/, `$1${this.replacement}@`);
     if (!value.includes("?")) return value;
     let url: URL;
@@ -129,8 +202,8 @@ export class Redactor {
       }
     }
     if (!changed) return value;
-    const origin = url.origin === "null" ? "" : url.origin;
-    return `${origin}${url.pathname}?${parts.join("&")}${url.hash}`;
+    // Keep everything before the query as written; `URL` drops the scheme of app links.
+    return `${value.slice(0, value.indexOf("?"))}?${parts.join("&")}${url.hash}`;
   }
 
   redactHeaders(headers: Record<string, string>): Record<string, string> {

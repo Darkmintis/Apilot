@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ProjectHub, Workspace, matchRoute, mockReply, runAcross, type SecretProvider } from "../src/index";
+import { ProjectHub, Redactor, Workspace, matchRoute, mockReply, runAcross, type SecretProvider } from "../src/index";
 
 const SECRET = 'FAKEsk+live/Ab"C\\123==';
 let server: Server;
@@ -232,6 +232,47 @@ describe("variable overrides and runs across projects", () => {
     expect(qa.errors).toMatchObject([{ project: "one" }]);
     expect(qa.failed).toBeGreaterThan(0);
     await expect(runAcross(hub, { collectionId: "nope" })).rejects.toThrow(/not found/);
+  });
+});
+
+describe("history, captures and baselines", () => {
+  it("never copies a typed-in credential into history", async () => {
+    const { ws, root } = await setup();
+    const def = { collection: "a", name: "x", method: "POST" as const, url: "{{baseUrl}}/echo?api_key=URLKEY-1", headers: { Authorization: "Bearer HEADER-2" }, body: { password: "BODY-3", name: "Ann" } };
+    const { id } = ws.saveEndpoint(def);
+    await ws.run(id);
+    const history = () => disk(join(root, ".apilot", "history"));
+    expect(history()).toContain("Ann");
+    expect(history()).not.toMatch(/URLKEY-1|HEADER-2|BODY-3/);
+    // Restoring keeps the credentials the endpoint uses today.
+    ws.saveEndpoint({ ...def, id, name: "y", headers: { Authorization: "Bearer {{pw}}" } });
+    ws.restoreRevision(id, 1);
+    expect(ws.endpoint(id).definition).toMatchObject({ name: "x", url: def.url, headers: { Authorization: "Bearer {{pw}}" }, body: def.body });
+    ws.deleteEndpoint(id);
+    expect(history()).not.toMatch(/URLKEY-1|HEADER-2|BODY-3/);
+  });
+
+  it("keeps captures that are waiting for their endpoint to be defined", async () => {
+    const { ws, root } = await setup();
+    file(root, "snapshots/users.get/capture.json", "{}");
+    ws.saveEndpoint({ collection: "users", name: "get", method: "GET", url: "{{baseUrl}}/users" });
+    expect(existsSync(join(root, ".apilot/snapshots/users.get/capture.json"))).toBe(true);
+  });
+
+  it("stops rather than replacing a damaged baseline", async () => {
+    const { ws, root } = await setup();
+    const { id } = ws.saveEndpoint({ collection: "a", name: "x", method: "GET", url: "{{baseUrl}}/x" });
+    await ws.run(id);
+    const dir = join(root, ".apilot", "snapshots", id);
+    writeFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".json"))!), "<<<<<<< HEAD\n");
+    await expect(ws.run(id)).rejects.toThrow(/damaged/);
+  });
+
+  it("masks tokens in app links and keeps the link readable", () => {
+    const redact = (v: string) => new Redactor({ secretValues: {} }).redactString(v);
+    expect(redact("com.example.app:/redirect?access_token=abc&s=1")).toBe("com.example.app:/redirect?access_token=\u27e6REDACTED\u27e7&s=1");
+    expect(redact("myapp://host/path?token=abc")).toBe("myapp://host/path?token=\u27e6REDACTED\u27e7");
+    expect(redact("Note: is this ok?")).toBe("Note: is this ok?");
   });
 });
 
