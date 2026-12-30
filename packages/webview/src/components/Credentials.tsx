@@ -14,7 +14,8 @@ const REFERENCES = /\{\{\s*([A-Za-z_]\w*)\s*\}\}/g;
 
 /** Names of headers, parameters, body fields and variables that hold credentials. */
 export const isSecretName = (name: string) =>
-  /(authorization|cookie|token|secret|password|passwd|pwd|api[-_]?key|access[-_]?key|private[-_]?key|signature)$/i.test(name) &&
+  // core's isSecretVariable, plus signatures
+  /(password|passwd|pwd|secret|secret[-_]?key|token|api[-_]?key|authorization|credentials|private[-_]?key|access[-_]?key|stripe[-_]?key|session([-_]?id)?|jwt|cookie|signature)$/i.test(name) &&
   !/(page|next|continuation|sync|cursor)[-_]?token$/i.test(name);
 
 /** Secrets being written. Send waits for this, so a just-pasted token is used. */
@@ -77,7 +78,8 @@ export function SecretField({ label, value, fallback, vault, onChange }: {
   onChange?: (value: string) => void;
 }) {
   const ref = REFERENCE.exec(value)?.[1];
-  const name = ref ?? fallback;
+  // With nothing referenced yet, don't write over a secret that already has a value.
+  const name = ref ?? freeName(vault.list, fallback);
   const variable = vault.list.find((v) => v.name === ref);
   const literal = !!value.trim() && !value.includes("{{");
   const [typed, setTyped] = useState("");
@@ -168,10 +170,13 @@ export function Secrets({ map, vault, onChange }: {
   const [error, setError] = useState("");
   const entries = Object.entries(map ?? {}).filter((e): e is [string, string] => typeof e[1] === "string");
   const literals = entries.filter(([k, v]) => isSecretName(k) && v.trim() && !v.includes("{{"));
-  const used = [...new Set(entries.flatMap(([, v]) => [...v.matchAll(REFERENCES)].map((m) => m[1]!)))].filter((n) => {
-    const known = vault.list.find((v) => v.name === n);
-    return known ? known.type === "secret" : isSecretName(n);
-  });
+  // An undeclared name is a secret if it, or the header it fills, is named like one.
+  const used = [...new Set(entries.flatMap(([key, value]) =>
+    [...value.matchAll(REFERENCES)].map((m) => m[1]!).filter((n) => {
+      const known = vault.list.find((v) => v.name === n);
+      return known ? known.type === "secret" : isSecretName(n) || isSecretName(key);
+    })
+  ))];
   if (!literals.length && !used.length) return null;
 
   const move = async (key: string, value: string) => {

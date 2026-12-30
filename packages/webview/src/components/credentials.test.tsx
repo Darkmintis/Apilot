@@ -58,6 +58,20 @@ describe("credentials", () => {
     expect((await save()).headers).toEqual({ Authorization: "Bearer {{authToken}}" });
   });
 
+  it("an empty value does not write over a saved secret", async () => {
+    variables = [{ name: "basicPassword", type: "secret", hasValue: true }];
+    await open({ auth: { type: "basic", username: "u", password: "" } }, "Auth");
+    const box = screen.getByLabelText("Password");
+    fireEvent.change(box, { target: { value: "new-one-123" } });
+    fireEvent.blur(box);
+    await waitFor(() => expect(sent("setSecret")[0]).toMatchObject({ name: "basicPassword2" }));
+  });
+
+  it("gives custom-header auth a paste box", async () => {
+    await open({ auth: { type: "custom", headers: { Authorization: "{{authHeader}}" } } }, "Auth");
+    expect(await screen.findByLabelText("authHeader")).toHaveProperty("type", "password");
+  });
+
   it("does not overwrite a secret that already holds something", async () => {
     variables = [{ name: "password", type: "secret", hasValue: true }];
     await open({ method: "POST", body: { user: "a", password: "hunter2-literal" } }, "Body");

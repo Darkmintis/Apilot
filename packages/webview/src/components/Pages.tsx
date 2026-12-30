@@ -113,7 +113,7 @@ export function EnvironmentsPage({ project, env, environments, version, changeEn
           ))}
           <tr className="new">
             <td>
-              <input value={newVar.name} placeholder="name" onChange={(e) => setNewVar({ ...newVar, name: e.target.value, type: picked.current ? newVar.type : isSecretName(e.target.value) ? "secret" : "text" })} aria-label="New variable name" />
+              <input value={newVar.name} placeholder="name" onChange={(e) => setNewVar({ ...newVar, name: e.target.value, type: picked.current || (newVar.value && newVar.type === "secret") ? newVar.type : isSecretName(e.target.value) ? "secret" : "text" })} aria-label="New variable name" />
             </td>
             <td>
               <select value={newVar.type} onChange={(e) => ((picked.current = true), setNewVar({ ...newVar, type: e.target.value as "text" | "secret" }))} aria-label="New variable type">

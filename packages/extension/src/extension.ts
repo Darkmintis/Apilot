@@ -317,7 +317,7 @@ class ApilotExtension implements vscode.Disposable {
     await this.ctx.workspaceState.update("apilot.activeProject", project.id);
     this.onProjectReady();
     this.refresh();
-    this.openPanel();
+    this.openPanel({ view: "home", project: project.id }); // an open panel may be on another project
   }
 
   // -------------------------------------------------------------------------
