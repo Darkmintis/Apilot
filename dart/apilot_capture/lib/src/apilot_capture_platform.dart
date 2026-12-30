@@ -68,7 +68,9 @@ class ApilotCaptureInterceptor extends Interceptor {
         caseSensitive: false);
     final parts = [
       for (final s in o.uri.pathSegments)
-        if (s.isNotEmpty && !idLike.hasMatch(s))
+        if (s.isNotEmpty &&
+            !idLike.hasMatch(s) &&
+            !redaction.secrets.any((x) => x.isNotEmpty && s.contains(x)))
           s.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_'),
     ];
     return '${parts.isEmpty ? 'root' : parts.join('.')}.${o.method.toLowerCase()}';

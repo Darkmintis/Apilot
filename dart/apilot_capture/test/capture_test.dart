@@ -98,6 +98,14 @@ void main() {
         isNot(contains(Uri.encodeQueryComponent(inUrl))));
   });
 
+  test('a configured secret in the path stays out of the folder name', () async {
+    await client(secrets: ['whsec_topsecretvalue'])
+        .get('/hooks/whsec_topsecretvalue');
+
+    expect(captured().single.path, isNot(contains('whsec')));
+    expect(only()['endpointId'], 'hooks.get');
+  });
+
   test('file names follow the CLI layout <timestamp>.<id>.json', () async {
     await client().get('/users/42');
 
