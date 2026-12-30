@@ -2,7 +2,7 @@
   "name": "apilot",
   "displayName": "Apilot",
   "description": "Your API requests and real responses, versioned in the codebase. GitHub-style response diffs with breaking-change alerts, typed model generation, and an AI assistant that knows your API.",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "publisher": "Darkmintis",
   "license": "MIT",
   "repository": {
@@ -59,7 +59,7 @@
     "viewsWelcome": [
       {
         "view": "apilot.endpoints",
-        "contents": "Keep your API requests and real responses in this repo. Apilot alerts you when a response shape changes and generates typed models.\n[Initialize Apilot Project](command:apilot.init)\nAlready have requests? Import from cURL, Postman, or OpenAPI.\n[Import…](command:apilot.import)",
+        "contents": "Keep your API requests and real responses in this repo. Apilot alerts you when a response shape changes and generates typed models.\n[Initialize Apilot Project](command:apilot.init)\nHave the same API in another repository? [Link It](command:apilot.share)\nAlready have requests? Import from cURL, Postman, or OpenAPI.\n[Import…](command:apilot.import)",
         "when": "workbenchState != empty && !apilot.hasProject"
       },
       {
@@ -81,6 +81,8 @@
       { "command": "apilot.checkChanges", "title": "Check APIs for Changes", "category": "Apilot", "icon": "$(bell)" },
       { "command": "apilot.mock.start", "title": "Start Mock Server", "category": "Apilot", "icon": "$(radio-tower)" },
       { "command": "apilot.mock.stop", "title": "Stop Mock Server", "category": "Apilot", "icon": "$(debug-stop)" },
+      { "command": "apilot.share", "title": "Link Another Repository", "category": "Apilot" },
+      { "command": "apilot.sync", "title": "Sync Shared Endpoints Now", "category": "Apilot" },
       { "command": "apilot.setupAi", "title": "Set Up AI Assistant (skills + MCP)", "category": "Apilot" },
       { "command": "apilot.removeAi", "title": "Remove AI Assistant Setup", "category": "Apilot" }
     ],
@@ -95,7 +97,9 @@
         { "command": "apilot.import", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@1" },
         { "command": "apilot.environments", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@2" },
         { "command": "apilot.checkChanges", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@3" },
-        { "command": "apilot.setupAi", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@4" }
+        { "command": "apilot.setupAi", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@4" },
+        { "command": "apilot.share", "when": "view == apilot.endpoints", "group": "more@5" },
+        { "command": "apilot.sync", "when": "view == apilot.endpoints && apilot.hasProject", "group": "more@6" }
       ],
       "view/item/context": [
         { "command": "apilot.runEndpoint", "when": "view == apilot.endpoints && viewItem == endpoint", "group": "inline@1" },

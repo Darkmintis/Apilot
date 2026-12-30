@@ -12,7 +12,7 @@ import { Command } from "commander";
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
-import { ProjectHub, Workspace, importSpec, referencedVars, runAcross, type AcrossResult, type DiffResult, type ImportSource, type ProjectEntry } from "@darkmintis/apilot-core";
+import { ProjectHub, Workspace, connectSync, importSpec, isLinkedHere, referencedVars, runAcross, syncProject, syncUrl, type AcrossResult, type DiffResult, type ImportSource, type ProjectEntry, type SyncResult } from "@darkmintis/apilot-core";
 import { LANGUAGES, generate, writeGenerated } from "@darkmintis/apilot-codegen";
 import { writeAiFiles } from "@darkmintis/apilot-skill";
 
@@ -38,6 +38,7 @@ function printDiff(diff: DiffResult): void {
   const { breaking, warning, nonBreaking, info } = diff.summary;
   console.log(`  ${breaking} breaking, ${warning} warning, ${nonBreaking} non-breaking, ${info} info`);
   for (const c of diff.changes) console.log(`  ${icon(c.level)} ${c.path} - ${c.description}`);
+  if (diff.breaking) console.log(`  If this is expected: apilot baseline ${diff.endpointId}`);
 }
 
 /** The project a command applies to. */
@@ -54,6 +55,21 @@ function endpointOf(id: string, opts: { project?: string }): { project: ProjectE
 /** Every project that has an `.apilot` folder. */
 function initialized(): ProjectEntry[] {
   return hub.projects.filter((p) => p.hasApilot);
+}
+
+const synced = (id: string, r: SyncResult) => console.log(`✓ Synced ${id}: ${r.received.length} file(s) received, ${r.sent.length} sent`);
+
+const unreachable = new Set<string>();
+
+/** Shared projects stay current. Being offline must not stop the command. */
+async function autoSync(): Promise<void> {
+  for (const p of initialized()) {
+    if (!syncUrl(p.root) || unreachable.has(p.root)) continue;
+    await syncProject(p.root).catch((err: Error) => {
+      unreachable.add(p.root);
+      console.error(`⚠ Could not sync ${p.id}, using the local files: ${err.message}`);
+    });
+  }
 }
 
 const collect = (value: string, all: string[]) => [...all, value];
@@ -192,6 +208,30 @@ program
     console.log(`\n${r.passed} passed, ${r.failed} failed, ${r.breaking} with breaking changes`);
     if (r.failed || r.breaking) process.exitCode = 1;
   }));
+
+program
+  .command("sync [address]")
+  .description("Link another repository (give its address once) so both keep the same endpoints")
+  .action(action(async (address?: string) => {
+    if (address) {
+      const r = await connectSync(root, address);
+      synced("this project", r);
+      console.log(`Commit ${r.untracked ? "the changes under .apilot" : ".apilot/apilot.yaml and .apilot/.gitignore"} so your team gets it.`);
+      return;
+    }
+    if (await isLinkedHere(root)) return synced("this project", await connectSync(root, "origin"));
+    const shared = initialized().filter((p) => syncUrl(p.root));
+    if (!shared.length) throw new Error("Nothing is linked yet. Run: apilot sync <the other repository's address>");
+    for (const p of shared) synced(p.id, await syncProject(p.root, { interactive: true }));
+  }, false));
+
+program.hook("preAction", async (_, command) => {
+  if (command.name() !== "sync") await autoSync();
+});
+// Publish after commands that change something. Not after "check": CI only reads.
+program.hook("postAction", async (_, command) => {
+  if (["run", "run-all", "baseline", "import"].includes(command.name())) await autoSync();
+});
 
 program
   .command("diff <endpointId>")

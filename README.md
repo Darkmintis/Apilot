@@ -11,7 +11,7 @@ It is not a Postman replacement. It exists to keep your API contract, its histor
 - **GUI first.** Request editor, response view, and a baseline-vs-latest split diff labelled breaking / warning / safe, showing the code it affects. Environments, import, and run all live in the same panel.
 - **Every project in the workspace.** Each `.apilot/apilot.yaml`, nested or not, becomes its own sidebar group.
 - **History and versions.** Every save lands in `.apilot/history/`; any response can become the baseline, and request versions can be diffed and restored.
-- **Breaking-change detection.** Removed fields, type changes, new nullability, and dropped enum values are breaking. Added fields are safe.
+- **Breaking-change detection.** Removed fields, type changes and new nulls are breaking. New enum values, and a whole number turning decimal, are warnings. Added fields are safe. A field you accept as missing or null stays optional.
 - **Codegen.** Dart, TypeScript, Kotlin, Swift. Identical shapes share a class, repeated strings become enums, date-times are typed as dates in Dart and TypeScript - and hand-written files are never overwritten.
 - **Chaining, defaults, imports.** Chain values with `after: [{ set: {...} }]`, share headers/auth and run order from `_folder.yaml`, and import from cURL, Postman v2, or OpenAPI.
 - **AI with no setup.** Adds an Apilot skill in `.agents/skills/` (and `.claude/skills/` for Claude Code projects) and registers its 24-tool MCP server. Delete the skill and it stays deleted.
@@ -104,6 +104,23 @@ Snapshots are redacted before they are written. The AI can declare a secret vari
 | `apilot-webview` | The panel UI (React) |
 | `dart/apilot_capture` | Dio interceptor that records Flutter app traffic |
 
+## Link repositories
+
+Web, app, admin and any other repository can use the same endpoints and accepted responses. Pick one of them as the home, usually the one most teams can push to, such as the backend.
+
+1. In each of the other repositories run **Apilot: Link Another Repository** (or `apilot sync <address>`) and paste the home repository's address.
+2. Commit `.apilot/apilot.yaml` and `.apilot/.gitignore`.
+
+That is all. People click **Turn On Sync** once (in the home repository after their next fetch), and from then on Apilot fetches and publishes by itself. No commits are needed for later changes.
+
+- Apilot keeps the shared files on an `apilot-sync` branch of the home repository. Its code branches are never touched.
+- Teams that link need push access to the home repository, not to each other's. The home team only needs its own.
+- Endpoints a repository already had are added to the shared ones.
+- Shared: endpoints, environments, baselines and accepted responses. Everyday responses, secrets and an environment called `local` stay on your machine.
+- If two people change the same line, the one who syncs last wins. The `apilot-sync` branch keeps the earlier one.
+- Delete endpoints from Apilot. A file removed by hand comes back.
+- In CI, `apilot check` fetches first, so the runner needs read access to that repository.
+
 ## CLI
 
 Needs Node.js 20 or newer. See the [CLI guide](packages/cli/README.md) for request files, secrets and CI.
@@ -124,6 +141,7 @@ apilot codegen orders.list --lang dart
 apilot import openapi spec.yaml
 apilot check --env dev --markdown "$GITHUB_STEP_SUMMARY"
 apilot check --var baseUrl=https://pr-42.example.com   # test a preview deployment
+apilot sync <other repo address>  # link another repository
 apilot setup-ai                   # add or restore the AI skill
 ```
 
@@ -156,7 +174,7 @@ When the editor is open, the MCP server forwards calls to the extension over a l
   apilot.yaml          # name, default environment, codegen targets
   environments/        # variables (secret values are never stored here)
   collections/         # endpoint YAML, nested folders, _folder.yaml defaults
-  snapshots/           # redacted responses + baseline marker per endpoint
+  snapshots/           # redacted responses, the baseline and what you accepted before
   history/             # request versions (v1, v2, …)
   ai.json              # which AI skill files Apilot has added
   .local/              # machine-local state, gitignored
@@ -177,7 +195,7 @@ code --install-extension ./apilot-*.vsix --force
 ```
 
 Without the GitHub CLI, grab the `.vsix` from the release page and pass the exact file name,
-e.g. `code --install-extension apilot-0.3.1.vsix`.
+e.g. `code --install-extension apilot-0.4.0.vsix`.
 
 Once the Marketplace listing is live, `code --install-extension darkmintis.apilot` is the
 shorter path - and publishing to Open VSX would give Cursor the same one-liner.

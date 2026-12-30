@@ -3,8 +3,9 @@
  *
  * Layout: .apilot/snapshots/<endpointId>/<timestamp>.<id>.json
  *         .apilot/snapshots/<endpointId>/baseline   (contains the baseline snapshot id)
+ *         .apilot/snapshots/<endpointId>/accepted   (earlier baseline ids, oldest first)
  *
- * Retention (master plan §7.3): keep the newest N plus the baseline.
+ * Retention (master plan §7.3): keep the newest N plus the current and earlier baselines.
  * Everything is redacted before it touches disk.
  */
 
@@ -12,6 +13,9 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, w
 import { join } from "node:path";
 import type { SnapshotMeta, SnapshotRaw, SnapshotRedacted } from "./types.js";
 import { Redactor } from "./redaction.js";
+
+/** How many earlier baselines keep counting. */
+const ACCEPTED_KEPT = 10;
 
 export class SnapshotStore {
   constructor(
@@ -57,6 +61,7 @@ export class SnapshotStore {
   /** Newest first. */
   list(endpointId: string): SnapshotMeta[] {
     const baseline = this.baselineId(endpointId);
+    const accepted = this.acceptedIds(endpointId);
     return this.all(endpointId)
       .map((s) => {
         return {
@@ -69,6 +74,7 @@ export class SnapshotStore {
           passed: s.passed,
           revision: s.revision,
           baseline: s.id === baseline,
+          accepted: s.id !== baseline && accepted.includes(s.id),
         };
       });
   }
@@ -123,7 +129,26 @@ export class SnapshotStore {
 
   setBaseline(endpointId: string, id: string): void {
     if (!this.path(endpointId, id)) throw new Error(`Snapshot "${id}" not found for ${endpointId}`);
+    const previous = this.baselineId(endpointId);
     writeFileSync(join(this.dir(endpointId), "baseline"), id + "\n");
+    if (!previous || previous === id) return;
+    const earlier = this.acceptedIds(endpointId).filter((x) => x !== previous && x !== id && this.path(endpointId, x));
+    writeFileSync(join(this.dir(endpointId), "accepted"), [...earlier, previous].slice(-ACCEPTED_KEPT).join("\n") + "\n");
+  }
+
+  /** Earlier baselines that still exist, oldest first. Deleting one forgets its shape. */
+  accepted(endpointId: string): SnapshotRedacted[] {
+    const baseline = this.baselineId(endpointId);
+    return this.acceptedIds(endpointId).flatMap((id) => (id === baseline ? [] : this.load(endpointId, id) ?? []));
+  }
+
+  /** Lines that name no response (merge conflict markers) are ignored by the callers. */
+  private acceptedIds(endpointId: string): string[] {
+    try {
+      return readFileSync(join(this.dir(endpointId), "accepted"), "utf-8").split("\n").map((l) => l.trim()).filter(Boolean);
+    } catch {
+      return [];
+    }
   }
 
   delete(endpointId: string, id: string): void {
@@ -144,8 +169,8 @@ export class SnapshotStore {
   }
 
   private applyRetention(endpointId: string): void {
-    const baseline = this.baselineId(endpointId);
-    const extra = this.files(endpointId).filter((f) => f.id !== baseline).slice(this.retention);
+    const keep = new Set([this.baselineId(endpointId), ...this.acceptedIds(endpointId)]);
+    const extra = this.files(endpointId).filter((f) => !keep.has(f.id)).slice(this.retention);
     for (const f of extra) unlinkSync(f.file);
   }
 }

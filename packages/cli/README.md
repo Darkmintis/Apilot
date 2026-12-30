@@ -4,7 +4,7 @@ Command line for [Apilot](https://github.com/Darkmintis/Apilot): keep your API r
 
 - Requests are plain YAML files next to your code.
 - Every response is saved with secrets redacted.
-- A changed response is compared to the accepted **baseline** and labelled breaking, warning or safe.
+- A changed response is compared to the accepted **baseline** and labelled breaking, warning or safe. A field you accepted as missing or null stays optional.
 - Generates Dart, TypeScript, Kotlin and Swift models from real responses.
 
 ## Install
@@ -82,6 +82,7 @@ Put credentials in secret variables and reference them as `{{name}}`. A token ty
 | `apilot check` | Run everything; fail on errors or breaking changes |
 | `apilot diff <id>` | Show what changed since the baseline |
 | `apilot baseline <id> [snapshot]` | Accept a response as the new baseline |
+| `apilot sync [address]` | Link another repository, so both keep the same endpoints |
 | `apilot history <id>` | Show earlier versions of a request |
 | `apilot codegen <id> --lang <language>` | Write models and an API call (`dart`, `typescript`, `kotlin`, `swift`) |
 | `apilot import <curl\|postman\|openapi> <file>` | Import requests |

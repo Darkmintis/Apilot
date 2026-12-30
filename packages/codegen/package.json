@@ -1,6 +1,6 @@
 {
   "name": "@darkmintis/apilot-codegen",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Language templates for Apilot code generation.",
   "license": "MIT",
   "author": "Darkmintis",

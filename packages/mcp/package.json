@@ -1,6 +1,6 @@
 {
   "name": "@darkmintis/apilot-mcp",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "MCP server for Apilot - lets AI assistants do everything the Apilot panel can: run endpoints, diff responses, version requests, and generate code.",
   "license": "MIT",
   "author": "Darkmintis",

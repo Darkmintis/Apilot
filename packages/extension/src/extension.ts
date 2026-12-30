@@ -24,7 +24,12 @@ import * as path from "node:path";
 import {
   ProjectHub,
   Workspace,
+  connectSync,
   discoverProjects,
+  hasSynced,
+  isLinkedHere,
+  syncProject,
+  syncUrl,
   type DiffResult,
   type ProjectEntry,
   type ProjectRegistry,
@@ -117,6 +122,10 @@ class ApilotExtension implements vscode.Disposable {
   /** When the project list was last re-scanned (see `rediscover`). */
   private lastScan = 0;
   private watchers: vscode.Disposable[] = [];
+  private syncTimer: NodeJS.Timeout | undefined;
+  /** Last sync error per project, so a failure is reported once and not every two minutes. */
+  private readonly syncErrors = new Map<string, string>();
+  private readonly askedToSync = new Set<string>();
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.hub = new ProjectHub([], {
@@ -161,6 +170,8 @@ class ApilotExtension implements vscode.Disposable {
         this.refresh();
       }),
       cmd("apilot.checkChanges", () => checkAll(this.watchHost(), true)),
+      cmd("apilot.share", () => this.share()),
+      cmd("apilot.sync", () => this.syncShared(true)),
       cmd("apilot.setupAi", () => this.setupAi(true)),
       cmd("apilot.removeAi", () => this.removeAi()),
       vscode.workspace.onDidSaveTextDocument((doc) => this.onSave(doc)),
@@ -168,6 +179,7 @@ class ApilotExtension implements vscode.Disposable {
         this.rediscover(true);
         this.watchProjects();
         this.refresh();
+        this.syncSoon();
       }),
       vscode.window.registerWebviewPanelSerializer("apilot.panel", {
         deserializeWebviewPanel: async (panel) => this.attachPanel(panel),
@@ -175,6 +187,92 @@ class ApilotExtension implements vscode.Disposable {
     );
 
     this.onProjectReady();
+
+    this.syncSoon();
+    const every = setInterval(() => void this.syncShared(), 120_000);
+    this.disposables.push({ dispose: () => clearInterval(every) });
+  }
+
+  // -------------------------------------------------------------------------
+  // Shared sync (see core/sync.ts)
+  // -------------------------------------------------------------------------
+
+  private syncSoon(): void {
+    clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => void this.syncShared(), 3000);
+  }
+
+  /** Keep shared projects current: on open, after edits and every two minutes. */
+  private async syncShared(manual = false): Promise<void> {
+    const shared = this.hub.projects.filter((p) => p.hasApilot && syncUrl(p.root));
+    if (manual && !shared.length) return void vscode.window.showInformationMessage("Nothing is linked yet. Run “Apilot: Link Another Repository”.");
+    for (const p of shared) await this.syncOne(p, manual);
+    for (const p of this.hub.projects) if (await isLinkedHere(p.root)) this.offerLink(p);
+  }
+
+  /** Another repository linked to this one, so nothing has to be typed here. */
+  private offerLink(p: ProjectEntry): void {
+    if (this.askedToSync.has(p.root)) return;
+    this.askedToSync.add(p.root);
+    void vscode.window
+      .showInformationMessage(`Another repository shares its Apilot endpoints with "${p.name}". Keep them in sync here?`, "Turn On Sync")
+      .then(async (pick) => {
+        if (!pick) return;
+        try {
+          await this.connect(p, "origin");
+        } catch (err) {
+          vscode.window.showErrorMessage(`Apilot: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      });
+  }
+
+  private async syncOne(p: ProjectEntry, manual: boolean): Promise<void> {
+    // The first time on a machine, the developer says yes to the address the repository names.
+    if (!manual && !hasSynced(p.root)) {
+      if (this.askedToSync.has(p.root)) return;
+      this.askedToSync.add(p.root);
+      const address = syncUrl(p.root)!.replace(/\/\/[^/@\s]+@/, "//");
+      void vscode.window
+        .showInformationMessage(`"${p.name}" shares its endpoints through ${address}. Keep them in sync?`, "Turn On Sync")
+        .then((pick) => pick && this.syncOne(p, true));
+      return;
+    }
+    try {
+      const r = await syncProject(p.root, { interactive: manual });
+      this.syncErrors.delete(p.root);
+      if (r.received.length) this.scheduleRefresh();
+      if (r.received.length || manual) vscode.window.setStatusBarMessage(`$(sync) Apilot synced ${p.name}: ${r.received.length} received, ${r.sent.length} sent`, 5000);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (!manual && this.syncErrors.get(p.root) === message) return;
+      this.syncErrors.set(p.root, message);
+      void vscode.window.showWarningMessage(`Apilot could not sync "${p.name}": ${message}`);
+    }
+  }
+
+  private async share(): Promise<void> {
+    if (!this.folders.length) throw new Error("Open a folder to use Apilot.");
+    const project = this.activeProject();
+    const address = await vscode.window.showInputBox({
+      title: `Link "${project.name}" with another repository`,
+      prompt: "Paste the other repository's address, such as your app repository. Apilot only uses a branch there called apilot-sync.",
+      placeHolder: "git@github.com:company/app.git",
+      value: syncUrl(project.root),
+      ignoreFocusOut: true,
+    });
+    if (address?.trim()) await this.connect(project, address);
+  }
+
+  private async connect(project: ProjectEntry, address: string): Promise<void> {
+    const r = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: "Apilot: connecting…" },
+      () => connectSync(project.root, address)
+    );
+    this.rediscover(true);
+    this.refresh();
+    // With "origin" a teammate is offered the same thing, so there is nothing they need from this commit.
+    const next = address === "origin" ? "" : ` Commit ${r.untracked ? "the changes under .apilot" : ".apilot/apilot.yaml and .apilot/.gitignore"} so your team gets it.`;
+    vscode.window.showInformationMessage(`Apilot is now in sync (${r.received.length} received, ${r.sent.length} sent).${next}`);
   }
 
   config<T>(key: string): T | undefined {
@@ -223,6 +321,8 @@ class ApilotExtension implements vscode.Disposable {
         if (uri.fsPath.includes(`${path.sep}.local${path.sep}`)) return;
         if (uri.fsPath.endsWith(`${path.sep}apilot.yaml`)) this.rediscover(true);
         this.scheduleRefresh();
+        // Everyday responses are not shared, so they don't start a sync.
+        if (/[\\/]\.apilot[\\/](apilot\.yaml$|collections|environments)|[\\/](baseline|accepted)$/.test(uri.fsPath)) this.syncSoon();
       };
       watcher.onDidCreate(onChange);
       watcher.onDidChange(onChange);
@@ -838,6 +938,7 @@ class ApilotExtension implements vscode.Disposable {
     for (const w of this.watchers) w.dispose();
     this.disposables.forEach((d) => d.dispose());
     clearTimeout(this.refreshTimer); // stopping the mock server asks for one
+    clearTimeout(this.syncTimer);
   }
 }
 
