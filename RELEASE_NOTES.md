@@ -7,7 +7,7 @@ Apilot 0.3.0
 - Daily check: an optional once-a-day alert when an API response breaks
 - CI: `apilot check --var baseUrl=…` tests a preview deployment
 - The AI skill now lives in `.agents/skills/` (plus `.claude/` for Claude Code) and stays deleted if you delete it
-- Security fixes: tokens could end up unredacted in saved responses, imported files or errors. Check your committed `.apilot/` folder and rotate any token you find there
+- Security fixes: tokens could end up unredacted in saved responses, version history, imported files or errors. Check your committed `.apilot/` folder and rotate any token you find there
 - Many fixes for imports, code generation, multi-project workspaces and the Dart capture plugin
 
 Changed: generated models now keep date-only fields as strings and no longer turn free text into enums
