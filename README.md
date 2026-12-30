@@ -104,6 +104,21 @@ Snapshots are redacted before they are written. The AI can declare a secret vari
 | `apilot-webview` | The panel UI (React) |
 | `dart/apilot_capture` | Dio interceptor that records Flutter app traffic |
 
+## Share between repositories
+
+Web and app in separate repositories can use the same endpoints and accepted responses. You need one git repository that everyone can push to. It can be an empty new one, or one you already share: Apilot only uses its `apilot-sync` branch.
+
+1. In each repository run **Apilot: Share with Other Repositories** (or `apilot sync <git address>`) with the same address.
+2. Commit `.apilot/apilot.yaml` and `.apilot/.gitignore`.
+
+Teammates click **Turn On Sync** once. From then on Apilot fetches and publishes by itself.
+
+- Each repository keeps its own code and `apilot.yaml`; nobody needs access to the other one.
+- Shared: endpoints, environments, baselines and accepted responses. Everyday responses, secrets and an environment called `local` stay on your machine.
+- If two people change the same line, the one who syncs last wins. The `apilot-sync` branch keeps the earlier one.
+- Delete endpoints from Apilot. A file removed by hand comes back.
+- In CI, `apilot check` fetches first, so the runner needs read access to that repository.
+
 ## CLI
 
 Needs Node.js 20 or newer. See the [CLI guide](packages/cli/README.md) for request files, secrets and CI.
@@ -124,6 +139,7 @@ apilot codegen orders.list --lang dart
 apilot import openapi spec.yaml
 apilot check --env dev --markdown "$GITHUB_STEP_SUMMARY"
 apilot check --var baseUrl=https://pr-42.example.com   # test a preview deployment
+apilot sync <git address>         # share with your other repositories
 apilot setup-ai                   # add or restore the AI skill
 ```
 
