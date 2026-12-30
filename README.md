@@ -12,7 +12,7 @@ It is not a Postman replacement. It exists to keep your API contract, its histor
 - **Every project in the workspace.** Each `.apilot/apilot.yaml`, nested or not, becomes its own sidebar group.
 - **History and versions.** Every save lands in `.apilot/history/`; any response can become the baseline, and request versions can be diffed and restored.
 - **Breaking-change detection.** Removed fields, type changes, new nullability, and dropped enum values are breaking. Added fields are safe.
-- **Codegen.** Dart, TypeScript, Kotlin, Swift. Identical shapes share a class, repeated strings become enums, ISO dates stay dates - and hand-written files are never overwritten.
+- **Codegen.** Dart, TypeScript, Kotlin, Swift. Identical shapes share a class, repeated strings become enums, date-times are typed as dates in Dart and TypeScript - and hand-written files are never overwritten.
 - **Chaining, defaults, imports.** Chain values with `after: [{ set: {...} }]`, share headers/auth and run order from `_folder.yaml`, and import from cURL, Postman v2, or OpenAPI.
 - **AI with no setup.** Adds an Apilot skill in `.agents/skills/` (and `.claude/skills/` for Claude Code projects) and registers its 24-tool MCP server. Delete the skill and it stays deleted.
 - **CI.** `apilot check` fails the build on errors or breaking changes.
@@ -95,16 +95,22 @@ Snapshots are redacted before they are written. The AI can declare a secret vari
 
 | Package | Description |
 |---|---|
-| `@apilot/core` | File format, `Workspace` (the shared action layer), `ProjectHub` (several projects in one workspace), runner, snapshots, differ, schema, revisions, importers, redaction |
-| `@apilot/codegen` | Model and API-call generators |
-| `@apilot/mcp` | MCP server and tool table, shared with the extension |
-| `@apilot/cli` | `apilot` CLI for CI and scripts |
-| `@apilot/skill` | AI skill and instruction files |
+| [`@darkmintis/apilot-core`](https://www.npmjs.com/package/@darkmintis/apilot-core) | File format, `Workspace` (the shared action layer), `ProjectHub` (several projects in one workspace), runner, snapshots, differ, schema, revisions, importers, redaction |
+| [`@darkmintis/apilot-codegen`](https://www.npmjs.com/package/@darkmintis/apilot-codegen) | Model and API-call generators |
+| [`@darkmintis/apilot-mcp`](https://www.npmjs.com/package/@darkmintis/apilot-mcp) | MCP server and tool table, shared with the extension |
+| [`@darkmintis/apilot-cli`](https://www.npmjs.com/package/@darkmintis/apilot-cli) | `apilot` CLI for CI and scripts |
+| [`@darkmintis/apilot-skill`](https://www.npmjs.com/package/@darkmintis/apilot-skill) | AI skill and instruction files |
 | `apilot` | VS Code / Cursor extension (bundles the MCP server and panel) |
 | `apilot-webview` | The panel UI (React) |
 | `dart/apilot_capture` | Dio interceptor that records Flutter app traffic |
 
 ## CLI
+
+Needs Node.js 20 or newer. See the [CLI guide](packages/cli/README.md) for request files, secrets and CI.
+
+```bash
+npm install -g @darkmintis/apilot-cli
+```
 
 ```bash
 apilot init                       # starter .apilot/
@@ -125,19 +131,21 @@ Add `--project <id>` to any command to target one project (for example `apilot r
 
 ## MCP without the extension
 
-The extension registers the server itself. For other clients:
+The extension registers the server itself. For other clients, such as Claude Code (details in the [MCP guide](packages/mcp/README.md)):
 
 ```jsonc
 {
   "mcpServers": {
     "apilot": {
       "command": "npx",
-      "args": ["-y", "@apilot/mcp"],
+      "args": ["-y", "@darkmintis/apilot-mcp"],
       "env": { "APILOT_PROJECT_ROOT": "/path/to/project" }
     }
   }
 }
 ```
+
+> Older instructions used `@apilot/mcp` and `@apilot/cli`. Those npm names do not belong to this project, so remove them from your configuration.
 
 When the editor is open, the MCP server forwards calls to the extension over a local, token-protected bridge (`.apilot/.local/bridge.json`, gitignored), so requests use your keychain secrets and the panel updates live.
 
@@ -169,7 +177,7 @@ code --install-extension ./apilot-*.vsix --force
 ```
 
 Without the GitHub CLI, grab the `.vsix` from the release page and pass the exact file name,
-e.g. `code --install-extension apilot-0.3.0.vsix`.
+e.g. `code --install-extension apilot-0.3.1.vsix`.
 
 Once the Marketplace listing is live, `code --install-extension darkmintis.apilot` is the
 shorter path - and publishing to Open VSX would give Cursor the same one-liner.
@@ -182,11 +190,11 @@ not added again. **Apilot: Set Up AI Assistant** (or `apilot setup-ai`) brings i
 
 ## Publish npm packages
 
-Requires npm login with rights to the `@apilot` scope:
+Requires `npm login` with rights to the `@darkmintis` scope:
 
 ```bash
 pnpm build
-pnpm publish:packages   # @apilot/core, skill, codegen, mcp, cli (dependency order)
+pnpm publish:packages   # @darkmintis/apilot-core, skill, codegen, mcp, cli (dependency order)
 ```
 
 ## Development
@@ -197,8 +205,8 @@ Requires **Node 24** (see `.nvmrc`) and pnpm 11 via corepack - run `corepack ena
 pnpm install
 pnpm build                                    # all packages + webview
 pnpm --filter apilot compile                  # extension + bundled MCP server
-pnpm --filter @apilot/core exec vitest run
-pnpm --filter @apilot/codegen exec vitest run
+pnpm --filter @darkmintis/apilot-core exec vitest run
+pnpm --filter @darkmintis/apilot-codegen exec vitest run
 node scripts/verify-mcp.js                    # MCP over stdio
 node scripts/verify-dart-codegen.mjs          # generated Dart compiles + round-trips (needs Dart)
 pnpm --filter apilot test                     # integration tests in real VS Code

@@ -1,8 +1,20 @@
 {
-  "name": "@apilot/skill",
-  "version": "0.3.0",
+  "name": "@darkmintis/apilot-skill",
+  "version": "0.3.1",
   "description": "AI instructions (skills/rules) for Apilot projects.",
   "license": "MIT",
+  "author": "Darkmintis",
+  "keywords": [
+    "apilot",
+    "ai",
+    "agents",
+    "skills",
+    "claude",
+    "cursor",
+    "copilot"
+  ],
+  "homepage": "https://github.com/Darkmintis/Apilot/tree/main/packages/skill#readme",
+  "bugs": "https://github.com/Darkmintis/Apilot/issues",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

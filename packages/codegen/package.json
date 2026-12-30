@@ -1,8 +1,22 @@
 {
-  "name": "@apilot/codegen",
-  "version": "0.3.0",
+  "name": "@darkmintis/apilot-codegen",
+  "version": "0.3.1",
   "description": "Language templates for Apilot code generation.",
   "license": "MIT",
+  "author": "Darkmintis",
+  "keywords": [
+    "apilot",
+    "codegen",
+    "typescript",
+    "dart",
+    "flutter",
+    "kotlin",
+    "swift",
+    "api",
+    "models"
+  ],
+  "homepage": "https://github.com/Darkmintis/Apilot/tree/main/packages/codegen#readme",
+  "bugs": "https://github.com/Darkmintis/Apilot/issues",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -38,6 +52,6 @@
     "vitest": "^2.1.9"
   },
   "dependencies": {
-    "@apilot/core": "workspace:*"
+    "@darkmintis/apilot-core": "workspace:*"
   }
 }

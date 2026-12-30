@@ -1,4 +1,4 @@
-import type { ApilotProject, CollectionEntry, EndpointEntry } from "@apilot/core";
+import type { ApilotProject, CollectionEntry, EndpointEntry } from "@darkmintis/apilot-core";
 
 declare function acquireVsCodeApi(): { postMessage(msg: unknown): void; getState(): any; setState(s: unknown): void };
 

@@ -31,11 +31,11 @@ pnpm --filter apilot compile     # extension bundle + bundled MCP server
 ## Tests
 
 ```bash
-pnpm --filter @apilot/core exec vitest run --pool=threads
-pnpm --filter @apilot/codegen exec vitest run --pool=threads
-pnpm --filter @apilot/mcp exec vitest run --pool=threads
+pnpm --filter @darkmintis/apilot-core exec vitest run --pool=threads
+pnpm --filter @darkmintis/apilot-codegen exec vitest run --pool=threads
+pnpm --filter @darkmintis/apilot-mcp exec vitest run --pool=threads
 pnpm --filter apilot-webview exec vitest run --pool=threads
-pnpm --filter @apilot/skill exec vitest run --pool=threads
+pnpm --filter @darkmintis/apilot-skill exec vitest run --pool=threads
 
 node scripts/verify-mcp.js                       # MCP over stdio
 node scripts/verify-mcp.js packages/extension/dist/mcp.mjs   # the bundled copy

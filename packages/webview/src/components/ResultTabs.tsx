@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, Copy, Eye, Flag, GitCompare, Info, Trash2, XCircle } from "lucide-react";
-import type { ApilotSchema, BreakingLevel, DiffResult, Revision, RevisionChange, SnapshotMeta, SnapshotRedacted } from "@apilot/core";
+import type { ApilotSchema, BreakingLevel, DiffResult, Revision, RevisionChange, SnapshotMeta, SnapshotRedacted } from "@darkmintis/apilot-core";
 import { call, confirm, persisted, pretty, timeAgo } from "../api";
 import { JsonDiff } from "./JsonDiff";
 import type { RunView } from "./EndpointView";

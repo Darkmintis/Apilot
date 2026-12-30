@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stringify as toYaml } from "yaml";
 import { callTool, TOOLS } from "./tools";
-import { ProjectHub, discoverProjects, schemaToJsonSchema } from "@apilot/core";
-import type { Workspace } from "@apilot/core";
+import { ProjectHub, discoverProjects, schemaToJsonSchema } from "@darkmintis/apilot-core";
+import type { Workspace } from "@darkmintis/apilot-core";
 
 /** Minimal mock Workspace - each method is a vi.fn() so tests can assert calls
  * and override return values. The `exists` guard is true by default.

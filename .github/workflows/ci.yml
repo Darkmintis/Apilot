@@ -42,11 +42,11 @@ jobs:
 
       - name: Unit tests
         run: |
-          pnpm --filter @apilot/core exec vitest run --pool=threads
-          pnpm --filter @apilot/codegen exec vitest run --pool=threads
-          pnpm --filter @apilot/mcp exec vitest run --pool=threads
+          pnpm --filter @darkmintis/apilot-core exec vitest run --pool=threads
+          pnpm --filter @darkmintis/apilot-codegen exec vitest run --pool=threads
+          pnpm --filter @darkmintis/apilot-mcp exec vitest run --pool=threads
           pnpm --filter apilot-webview exec vitest run --pool=threads
-          pnpm --filter @apilot/skill exec vitest run --pool=threads
+          pnpm --filter @darkmintis/apilot-skill exec vitest run --pool=threads
 
       - name: MCP server (source + extension bundle)
         run: |
@@ -90,7 +90,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - run: pnpm -r --filter @apilot/codegen... build
+      - run: pnpm -r --filter @darkmintis/apilot-codegen... build
 
       - name: Generated Dart compiles + round-trips
         run: node scripts/verify-dart-codegen.mjs

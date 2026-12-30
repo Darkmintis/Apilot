@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileCode2, Play, Save, Trash2, X } from "lucide-react";
-import type { EndpointAuth, EndpointFile, HttpMethod, Revision, SnapshotMeta, SnapshotRedacted } from "@apilot/core";
+import type { EndpointAuth, EndpointFile, HttpMethod, Revision, SnapshotMeta, SnapshotRedacted } from "@darkmintis/apilot-core";
 import { call, confirm, unsaved } from "../api";
 import type { View } from "../App";
 import { SecretField, Secrets, pendingSecrets, useVault, type Vault } from "./Credentials";

@@ -2,7 +2,7 @@
   "name": "apilot",
   "displayName": "Apilot",
   "description": "Your API requests and real responses, versioned in the codebase. GitHub-style response diffs with breaking-change alerts, typed model generation, and an AI assistant that knows your API.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "Darkmintis",
   "license": "MIT",
   "repository": {
@@ -157,10 +157,10 @@
     "test": "pnpm test:compile && node scripts/vscode-test.js"
   },
   "devDependencies": {
-    "@apilot/codegen": "workspace:*",
-    "@apilot/core": "workspace:*",
-    "@apilot/mcp": "workspace:*",
-    "@apilot/skill": "workspace:*",
+    "@darkmintis/apilot-codegen": "workspace:*",
+    "@darkmintis/apilot-core": "workspace:*",
+    "@darkmintis/apilot-mcp": "workspace:*",
+    "@darkmintis/apilot-skill": "workspace:*",
     "@types/mocha": "^10.0.10",
     "@types/node": "^22",
     "@types/vscode": "^1.90.0",

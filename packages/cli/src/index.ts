@@ -12,9 +12,9 @@ import { Command } from "commander";
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
-import { ProjectHub, Workspace, importSpec, referencedVars, runAcross, type AcrossResult, type DiffResult, type ImportSource, type ProjectEntry } from "@apilot/core";
-import { LANGUAGES, generate, writeGenerated } from "@apilot/codegen";
-import { writeAiFiles } from "@apilot/skill";
+import { ProjectHub, Workspace, importSpec, referencedVars, runAcross, type AcrossResult, type DiffResult, type ImportSource, type ProjectEntry } from "@darkmintis/apilot-core";
+import { LANGUAGES, generate, writeGenerated } from "@darkmintis/apilot-codegen";
+import { writeAiFiles } from "@darkmintis/apilot-skill";
 
 function findRoot(): string {
   const fromEnv = process.env.APILOT_PROJECT_ROOT;
@@ -133,7 +133,7 @@ program
     const projectRoot = hub.defaultProject().root;
     const written = writeAiFiles(projectRoot, { restore: true });
     console.log(written.length ? written.map((f) => `✓ ${f}`).join("\n") : "✓ AI skill files already up to date");
-    console.log(`\nMCP server (for clients without the extension):\n  command: npx\n  args: ["-y", "@apilot/mcp"]\n  env: ${JSON.stringify({ APILOT_PROJECT_ROOT: projectRoot })}`);
+    console.log(`\nMCP server (for clients without the extension):\n  command: npx\n  args: ["-y", "@darkmintis/apilot-mcp"]\n  env: ${JSON.stringify({ APILOT_PROJECT_ROOT: projectRoot })}`);
   }));
 
 program

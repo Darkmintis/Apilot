@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * @apilot/mcp - MCP server exposing every Apilot action to AI assistants.
+ * @darkmintis/apilot-mcp - MCP server exposing every Apilot action to AI assistants.
  *
  * When the editor extension is running it writes `.apilot/.local/bridge.json`
  * (localhost port + per-session token). Tool calls are then forwarded to the
@@ -18,7 +18,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
-import { ProjectHub, discoverProjects } from "@apilot/core";
+import { ProjectHub, discoverProjects } from "@darkmintis/apilot-core";
 import { TOOLS, callTool } from "./tools.js";
 
 function findRoot(): string {
@@ -87,7 +87,7 @@ async function viaBridge(name: string, args: Record<string, unknown>): Promise<{
   return { ok: true, result: payload.result };
 }
 
-// Resolves to the package.json next to dist/, both for @apilot/mcp and for the bundled copy.
+// Resolves to the package.json next to dist/, both for @darkmintis/apilot-mcp and for the bundled copy.
 const { version } = createRequire(import.meta.url)("../package.json") as { version: string };
 const server = new Server({ name: "apilot-mcp", version }, { capabilities: { tools: {} } });
 

@@ -1,6 +1,6 @@
 {
   "name": "apilot-webview",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "React + Vite UI for the Apilot VS Code extension webview.",
@@ -18,7 +18,7 @@
     "react-dom": "^18"
   },
   "devDependencies": {
-    "@apilot/core": "workspace:*",
+    "@darkmintis/apilot-core": "workspace:*",
     "@testing-library/jest-dom": "^6.5",
     "@testing-library/react": "^14.0.0",
     "@types/react": "^18.3.31",

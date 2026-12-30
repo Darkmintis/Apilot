@@ -1,8 +1,21 @@
 {
-  "name": "@apilot/cli",
-  "version": "0.3.0",
+  "name": "@darkmintis/apilot-cli",
+  "version": "0.3.1",
   "description": "Apilot CLI - run endpoints, generate code, and check API contracts from the command line.",
   "license": "MIT",
+  "author": "Darkmintis",
+  "keywords": [
+    "apilot",
+    "cli",
+    "api",
+    "ci",
+    "contract-testing",
+    "breaking-changes",
+    "snapshot",
+    "http"
+  ],
+  "homepage": "https://github.com/Darkmintis/Apilot/tree/main/packages/cli#readme",
+  "bugs": "https://github.com/Darkmintis/Apilot/issues",
   "type": "module",
   "bin": {
     "apilot": "./dist/index.js"
@@ -33,9 +46,9 @@
     "typescript": "^5.6"
   },
   "dependencies": {
-    "@apilot/codegen": "workspace:*",
-    "@apilot/core": "workspace:*",
-    "@apilot/skill": "workspace:*",
+    "@darkmintis/apilot-codegen": "workspace:*",
+    "@darkmintis/apilot-core": "workspace:*",
+    "@darkmintis/apilot-skill": "workspace:*",
     "commander": "^12.1.0"
   }
 }

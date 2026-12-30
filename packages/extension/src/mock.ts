@@ -5,7 +5,7 @@
 
 import * as vscode from "vscode";
 import * as os from "node:os";
-import { startMockServer, type MockHandle, type ProjectEntry, type ProjectHub } from "@apilot/core";
+import { startMockServer, type MockHandle, type ProjectEntry, type ProjectHub } from "@darkmintis/apilot-core";
 
 export function lanAddresses(): string[] {
   return Object.values(os.networkInterfaces())
