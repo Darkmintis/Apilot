@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, existsSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SchemaBuilder } from "@apilot/core";
+import { SchemaBuilder } from "@darkmintis/apilot-core";
 import { render, collectModels, writeGenerated, camel, pascal, fileName, singular, LANGUAGES, type EndpointSpec } from "../src/index";
 
 // Two real samples: `email` is sometimes null, `nickname` sometimes missing.

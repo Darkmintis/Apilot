@@ -1,13 +1,13 @@
 {
   "name": "apilot-workspace",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "packageManager": "pnpm@11.22.0",
   "scripts": {
     "build": "pnpm -r build",
     "clean": "pnpm -r clean && pnpm store prune",
-    "test": "pnpm --filter @apilot/core exec vitest run --pool=threads && pnpm --filter @apilot/codegen exec vitest run --pool=threads && pnpm --filter @apilot/mcp exec vitest run --pool=threads && pnpm --filter apilot-webview exec vitest run --pool=threads && pnpm --filter @apilot/skill exec vitest run --pool=threads",
-    "publish:packages": "pnpm -r --filter '@apilot/*' publish --access public --no-git-checks"
+    "test": "pnpm --filter @darkmintis/apilot-core exec vitest run --pool=threads && pnpm --filter @darkmintis/apilot-codegen exec vitest run --pool=threads && pnpm --filter @darkmintis/apilot-mcp exec vitest run --pool=threads && pnpm --filter apilot-webview exec vitest run --pool=threads && pnpm --filter @darkmintis/apilot-skill exec vitest run --pool=threads",
+    "publish:packages": "pnpm -r --filter \"@darkmintis/apilot-*\" publish --access public --no-git-checks"
   },
   "engines": {
     "node": ">=24",

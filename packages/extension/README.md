@@ -30,7 +30,7 @@ Keep your API requests and their real responses in your repo, next to the code t
 ## CI
 
 ```bash
-npx @apilot/cli check --env dev --markdown "$GITHUB_STEP_SUMMARY"
+npx @darkmintis/apilot-cli check --env dev --markdown "$GITHUB_STEP_SUMMARY"
 ```
 
 This fails the build on errors or breaking changes against the committed baselines.

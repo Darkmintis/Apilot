@@ -21,8 +21,8 @@ import {
   type EndpointFile,
   type ToolContext,
   type Workspace,
-} from "@apilot/core";
-import { LANGUAGES, generate, writeGenerated } from "@apilot/codegen";
+} from "@darkmintis/apilot-core";
+import { LANGUAGES, generate, writeGenerated } from "@darkmintis/apilot-codegen";
 
 type Json = Record<string, unknown>;
 

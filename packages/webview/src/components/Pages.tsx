@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { KeyRound, Play, Trash2, Upload } from "lucide-react";
-import type { CollectionEntry } from "@apilot/core";
+import type { CollectionEntry } from "@darkmintis/apilot-core";
 import { call, confirm, type ProjectInfo } from "../api";
 import type { View } from "../App";
 import { isSecretName, type Variable } from "./Credentials";

@@ -21,7 +21,7 @@
 
 import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { ApilotSchema, Workspace } from "@apilot/core";
+import type { ApilotSchema, Workspace } from "@darkmintis/apilot-core";
 
 export const LANGUAGES = ["dart", "typescript", "kotlin", "swift"] as const;
 export type Language = (typeof LANGUAGES)[number];

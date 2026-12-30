@@ -1,8 +1,20 @@
 {
-  "name": "@apilot/mcp",
-  "version": "0.3.0",
+  "name": "@darkmintis/apilot-mcp",
+  "version": "0.3.1",
   "description": "MCP server for Apilot - lets AI assistants do everything the Apilot panel can: run endpoints, diff responses, version requests, and generate code.",
   "license": "MIT",
+  "author": "Darkmintis",
+  "keywords": [
+    "apilot",
+    "mcp",
+    "model-context-protocol",
+    "ai",
+    "agents",
+    "api",
+    "contract-testing"
+  ],
+  "homepage": "https://github.com/Darkmintis/Apilot/tree/main/packages/mcp#readme",
+  "bugs": "https://github.com/Darkmintis/Apilot/issues",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -45,8 +57,9 @@
     "vitest": "^2.1"
   },
   "dependencies": {
-    "@apilot/codegen": "workspace:*",
-    "@apilot/core": "workspace:*",
-    "@modelcontextprotocol/sdk": "^0.6"
+    "@darkmintis/apilot-codegen": "workspace:*",
+    "@darkmintis/apilot-core": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
   }
 }

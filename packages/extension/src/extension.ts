@@ -30,9 +30,9 @@ import {
   type ProjectRegistry,
   type RunOutcome,
   type SecretProvider,
-} from "@apilot/core";
-import { callTool } from "@apilot/mcp/tools";
-import { removeAiFiles, writeAiFiles } from "@apilot/skill";
+} from "@darkmintis/apilot-core";
+import { callTool } from "@darkmintis/apilot-mcp/tools";
+import { removeAiFiles, writeAiFiles } from "@darkmintis/apilot-skill";
 import { checkAll, onOpen, type WatchHost } from "./watch";
 import { MockController } from "./mock";
 

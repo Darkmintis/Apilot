@@ -8,7 +8,7 @@
  */
 
 import * as vscode from "vscode";
-import { isDue, summarizeWatch, watchMessage, type ProjectEntry, type ProjectHub } from "@apilot/core";
+import { isDue, summarizeWatch, watchMessage, type ProjectEntry, type ProjectHub } from "@darkmintis/apilot-core";
 
 export interface WatchHost {
   hub: ProjectHub;

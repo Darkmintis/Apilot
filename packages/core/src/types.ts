@@ -1,5 +1,5 @@
 /**
- * Public type surface for @apilot/core.
+ * Public type surface for @darkmintis/apilot-core.
  * Core has zero editor dependencies - it only talks files and HTTP.
  */
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Workspace } from "@apilot/core";
+import { Workspace } from "@darkmintis/apilot-core";
 import { callTool } from "./tools.js";
 
 function project() {
