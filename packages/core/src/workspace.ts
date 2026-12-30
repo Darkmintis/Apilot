@@ -32,6 +32,7 @@ import { Redactor, isSecretVariable, maskDefinition, unmaskDefinition } from "./
 import { RequestRunner } from "./runner.js";
 import { SnapshotStore } from "./snapshots.js";
 import { Differ } from "./differ.js";
+import { recordDeletion } from "./sync.js";
 import { SchemaBuilder, inferSchema } from "./schema.js";
 
 export interface SecretProvider {
@@ -226,6 +227,7 @@ export class Workspace {
     const { file } = this.entry(id);
     this.keepRevision(id);
     rmSync(join(this.root, file));
+    recordDeletion(this.root, file.replace(/^\.apilot[\\/]/, ""));
   }
 
   /** Record what is on disk, unless it can't be read. */
@@ -245,6 +247,7 @@ export class Workspace {
     const local = join(this.apilotDir, ".local", "old-snapshots");
     mkdirSync(local, { recursive: true });
     renameSync(dir, join(local, `${id.replace(/\//g, "_")}-${Date.now()}`));
+    recordDeletion(this.root, `snapshots/${id}`);
   }
 
   /** The new definition written over the old file, keeping its comments and any keys Apilot doesn't use. */
@@ -501,8 +504,10 @@ export class Workspace {
 
   deleteSnapshot(id: string, snapshotId: string): void {
     if (this.store.baselineId(id) === snapshotId) throw new Error("That snapshot is the baseline. Accept another response as baseline first.");
-    if (!this.store.path(id, snapshotId)) throw new Error(`Snapshot "${snapshotId}" not found for ${id}.`);
+    const file = this.store.path(id, snapshotId);
+    if (!file) throw new Error(`Snapshot "${snapshotId}" not found for ${id}.`);
     this.store.delete(id, snapshotId);
+    recordDeletion(this.root, relative(this.apilotDir, file));
   }
 
   /** Default: baseline → latest (or previous → latest when no baseline). */

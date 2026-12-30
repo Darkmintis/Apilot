@@ -11,6 +11,8 @@ export interface ApilotProject {
   name: string;
   defaultEnvironment?: string;
   codegen?: CodegenTargets;
+  /** git address this project is shared through (see sync.ts) */
+  sync?: string;
 }
 
 export interface CodegenTargets {
